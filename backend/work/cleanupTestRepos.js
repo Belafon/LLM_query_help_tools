@@ -159,16 +159,16 @@ function createWorld(test, { hasSubmodule = false } = {}) {
     getBranches: async id => git(folderOfRepo[id], 'for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads').split('\n')
       .map(line => ({ name: line.split(' ')[0], objectId: line.split(' ')[1] }))
   };
+  const cleanupOptions = { createDevops: () => devops, findSessions: async () => world.sessions, findPrograms: async () => world.programs };
   const createCleanupOfWorld = (more = {}) => createCleanup({
     cockpitDir: `${root}/cockpit`,
     getSources: async () => ({ openItems: world.openItems, sessionAnswer: { sessions: world.openSessions } }),
-    createDevops: () => devops,
-    findSessions: async () => world.sessions,
-    findPrograms: async () => world.programs,
+    ...cleanupOptions,
     ...more
   });
   const cleanup = createCleanupOfWorld();
   return Object.assign(world, {
+    cleanupOptions,
     createCleanup: createCleanupOfWorld,
     list: async (key = '4001') => cleanup.list('project', key),
     items: async (key = '4001') => (await cleanup.list('project', key)).items,

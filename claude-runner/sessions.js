@@ -65,13 +65,14 @@ function createSessions({ file, ...services }) {
     return session;
   }
 
-  // Finds out when the user closes a session in the terminal, so that its chat can be used here
+  // Finds out when the user closes a session in the terminal, so that its chat can be used here, and when the user
+  // opens one there while its process still runs here, also when no page shows it
   async function updateOpenElsewhere() {
-    const watched = [...sessions.values()].filter(session => session.listenerCount('event') > 0 && !session.process);
+    const watched = [...sessions.values()].filter(session => session.listenerCount('event') > 0 || session.process);
     if (!watched.length) return;
     const checkedAt = Date.now();
     const openSessions = await services.listOpenSessions();
-    if (openSessions) watched.forEach(session => session.setOpenElsewhere(openSessions.has(session.id), checkedAt));
+    if (openSessions) watched.forEach(session => session.updateOpenElsewhere(openSessions, checkedAt));
   }
 
   return {

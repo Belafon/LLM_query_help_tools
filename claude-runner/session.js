@@ -16,6 +16,8 @@ const LIVE_MESSAGES_KEPT = 200;
 const CLIENT_IDS_KEPT = 100;
 
 const OPEN_ELSEWHERE = 'This session is open in a terminal or VS Code. Type /exit there to continue here.';
+const WORKS_IN_TWO_PLACES = 'This session was opened in a terminal or VS Code while Claude still works here. Wait until Claude is finished here and type /exit there. Then send your prompt again.';
+const NOT_READ = 'Claude ended before it read your prompt, so the prompt was not sent.';
 const OPEN_STATE_UNKNOWN = 'Claude did not say whether this session is open in a terminal. Try again.';
 // They would end the process or continue under a new session id that the page does not know
 const IMPOSSIBLE_COMMAND = /^\s*\/(clear|reset|new|exit|quit)\b/;
@@ -32,6 +34,7 @@ class Session extends EventEmitter {
     this.filePath = transcriptPath(services.projectsDir, saved.cwd, id);
 
     this.process = null;
+    this.lastProcessId = null;
     this.isStarting = false;
     this.isWorking = false;
     this.lastError = null;
@@ -40,6 +43,8 @@ class Session extends EventEmitter {
     this.conversation = createConversation({ isLive: true });
     this.usage = null;
     this.isOpenElsewhere = false;
+    // The conversation went on in another process, and the one of the runner does not know that part
+    this.isOutdated = false;
     this.processEndedAt = 0;
     this.sentState = null;
     this.requests = createRequests({
@@ -173,27 +178,60 @@ class Session extends EventEmitter {
   async close() {
     if (this.processStart) await this.processStart.catch(() => {});
     if (!this.process) return;
-    this.isClosing = true;
-    this.input.end();
-    this.process.close();
+    this.endProcess();
     await this.processEnd;
   }
 
-  setOpenElsewhere(isOpenElsewhere, checkedAt) {
-    // The list also has the runner's own process, until a moment after it ended
-    if (this.process || this.isStarting || checkedAt < this.processEndedAt || isOpenElsewhere === this.isOpenElsewhere) return;
-    this.isOpenElsewhere = isOpenElsewhere;
+  // ---------- the same session in another process ----------
+
+  // `openSessions` is the answer of listOpenSessions. It also has the runner's own process, until a moment after it ended.
+  noteOpenElsewhere(openSessions) {
+    const own = [this.process && this.process.pid, this.lastProcessId];
+    const { pids = [] } = openSessions.get(this.id) || {};
+    this.isOpenElsewhere = pids.some(pid => !own.includes(pid));
+    if (this.process && this.isOpenElsewhere) this.isOutdated = true;
     this.changed();
+  }
+
+  updateOpenElsewhere(openSessions, checkedAt) {
+    if (!this.isStarting && checkedAt >= this.processEndedAt) this.noteOpenElsewhere(openSessions);
+  }
+
+  async refuseWhenOpenElsewhere() {
+    const openSessions = await this.services.listOpenSessions();
+    if (!openSessions) throw new UserError(OPEN_STATE_UNKNOWN, 409);
+    this.noteOpenElsewhere(openSessions);
+    if (this.isOutdated && (this.isWorking || this.requests.list().length)) throw new UserError(WORKS_IN_TWO_PLACES, 409);
+    if (this.isOpenElsewhere) throw new UserError(OPEN_ELSEWHERE, 409);
   }
 
   // ---------- the process ----------
 
+  // Makes sure that there is a process that can get a prompt. Prompts that arrive meanwhile wait for the same answer,
+  // so they keep their order.
   startProcess() {
-    if (this.process && !this.isClosing) return Promise.resolve();
     if (!this.processStart) {
-      this.processStart = this.launch().finally(() => { this.processStart = null; });
+      this.processStart = this.checkOrLaunch().finally(() => {
+        this.processStart = null;
+        this.updateIdleTimer();
+      });
+      this.updateIdleTimer();
     }
     return this.processStart;
+  }
+
+  async checkOrLaunch() {
+    if (this.process && !this.isClosing) {
+      await this.refuseWhenOpenElsewhere();
+      if (this.isOutdated && !this.isClosing) this.endProcess();
+    }
+    if (!this.process || this.isClosing) await this.launch();
+  }
+
+  endProcess() {
+    this.isClosing = true;
+    this.input.end();
+    this.process.close();
   }
 
   async launch() {
@@ -221,13 +259,6 @@ class Session extends EventEmitter {
     this.processEnd = this.receive(this.process);
   }
 
-  async refuseWhenOpenElsewhere() {
-    const openSessions = await this.services.listOpenSessions();
-    if (!openSessions) throw new UserError(OPEN_STATE_UNKNOWN, 409);
-    this.isOpenElsewhere = openSessions.has(this.id);
-    if (this.isOpenElsewhere) throw new UserError(OPEN_ELSEWHERE, 409);
-  }
-
   async receive(process) {
     let problem = null;
     try {
@@ -241,7 +272,9 @@ class Session extends EventEmitter {
   processEnded(problem) {
     const isUnexpected = !this.isClosing;
     this.services.log(`${this.id} Claude ended${isUnexpected ? ' unexpectedly' : ''}`);
+    this.lastProcessId = this.process.pid;
     this.process = null;
+    this.isOutdated = false;
     this.isClosing = false;
     this.isStarting = false;
     this.isWorking = false;
@@ -249,7 +282,10 @@ class Session extends EventEmitter {
     this.backgroundTaskCount = 0;
     if (isUnexpected) this.lastError = this.lastError || describeLostProcess(problem);
     // Claude never saw these prompts, so the page may send them again
-    this.waitingPrompts.forEach((prompt, clientId) => this.forgetPrompt(clientId));
+    this.waitingPrompts.forEach((prompt, clientId) => {
+      this.forgetPrompt(clientId);
+      this.send({ type: 'error', clientId, message: NOT_READ });
+    });
     this.waitingPrompts.clear();
     this.services.save();
     this.sendMessages(this.conversation.endTurn());
@@ -258,11 +294,14 @@ class Session extends EventEmitter {
     this.changed();
   }
 
-  // The process ends after some time without work. The next prompt starts it again.
+  // The process ends after some time without work, or at once when the conversation went on elsewhere.
+  // The next prompt starts it again.
   updateIdleTimer() {
-    const isIdle = this.process && !this.isClosing && !this.isStarting && !this.isWorking
+    // While `processStart` runs, a prompt is on its way
+    const isIdle = this.process && !this.processStart && !this.isClosing && !this.isStarting && !this.isWorking
       && !this.requests.list().length && !this.backgroundTaskCount;
-    if (isIdle && !this.idleTimer) {
+    if (isIdle && this.isOutdated) this.endProcess();
+    else if (isIdle && !this.idleTimer) {
       this.idleTimer = setTimeout(() => this.close(), this.services.idleMs);
     } else if (!isIdle && this.idleTimer) {
       clearTimeout(this.idleTimer);

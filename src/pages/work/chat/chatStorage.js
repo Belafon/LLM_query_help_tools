@@ -53,12 +53,12 @@ export function listenToStartedSessions(onChange) {
 export const readDesktopOfWindow = () => read(sessionStorage, 'workWindow.desktop', null);
 export const saveDesktopOfWindow = path => write(sessionStorage, 'workWindow.desktop', path);
 
-const startPromptName = formName => `workChat.startPrompt.${formName}`;
+const startPromptsName = formName => `workChat.startPrompts.${formName}`;
 const startTryName = taskName => `workChat.startTry.${taskName}`;
 
-/** A prepared prompt that the user changed before the start. */
-export const readStartPrompt = formName => read(sessionStorage, startPromptName(formName), null);
-export const saveStartPrompt = (formName, text) => write(sessionStorage, startPromptName(formName), text);
+/** The prepared prompts that the user changed before the start, by the number of the desktop they are for. */
+export const readStartPrompts = formName => read(sessionStorage, startPromptsName(formName), {});
+export const saveStartPrompts = (formName, prompts) => write(sessionStorage, startPromptsName(formName), prompts);
 
 /** The last start of a session that is not known to have succeeded: { clientId, prompt }. */
 export const readStartTry = taskName => read(sessionStorage, startTryName(taskName), null);

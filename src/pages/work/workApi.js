@@ -48,6 +48,12 @@ function describeFailedAnswer(status, reason) {
   return `The backend could not load your tasks (error ${status}). The backend window shows the reason. This page tries again every minute.`;
 }
 
+/** Returns all projects that have work pages, as { id, name }. */
+export async function fetchProjects(signal) {
+  const response = await fetch(addressOf('workspaces'), { signal });
+  return response.ok ? (await response.json()).workspaces : [];
+}
+
 /** Returns one part ("tasks" or "desktops"), or throws an Error whose message can be shown to the user as it is. */
 export async function fetchWorkData(workspace, part, { skipCache, signal } = {}) {
   const response = await fetchFromBackend(
@@ -120,7 +126,7 @@ function describeRefusedChange(status, reason) {
 /**
  * Throws an Error whose message can be shown to the user as it is. "isConflict" means that the backend has newer
  * data: somebody else changed the task, or only some of several joined tasks were changed.
- * "isRefused" means that nothing was changed, and "isUnknownRoute" that the backend does not know this action.
+ * "isRefused" means that nothing was changed.
  * "advice" says what to do when the answer got lost. Returns the answer of the backend.
  */
 async function sendChange(method, address, body, advice = 'check it before you try again', timeoutMs = CHANGE_TIMEOUT_MS) {
@@ -140,7 +146,6 @@ async function sendChange(method, address, body, advice = 'check it before you t
     throw Object.assign(new Error(describeRefusedChange(response.status, answer?.error)), {
       isConflict: response.status === 409,
       isRefused: response.status < 500,
-      isUnknownRoute: response.status === 404 && !answer,
     });
   } catch (error) {
     if (!(error instanceof DOMException)) throw error;
@@ -167,8 +172,8 @@ export const saveStatus = (workspace, key, status) => (
 );
 
 /**
- * Starts Claude for this task and returns the id of the new session. "start" is { prompt, mode, model, subtask, clientId }.
- * The same clientId never starts a second session.
+ * Starts Claude for this task and returns the id of the new session. "start" is { prompt, desktop, mode, model, subtask,
+ * clientId }. The same clientId never starts a second session. "isConflict" means that the task is on another desktop.
  */
 export async function startSession(workspace, key, start) {
   const answer = await sendChange(
@@ -183,19 +188,14 @@ export async function startSession(workspace, key, start) {
  * "isLossConfirmed" is true when the user agreed to the findings of this item.
  */
 export async function deleteCleanupItem(workspace, key, id, isLossConfirmed) {
-  try {
-    const answer = await sendChange(
-      'POST',
-      addressOf(workspace, 'tasks', key, 'cleanup'),
-      { ids: [id], confirmLoss: isLossConfirmed ? [id] : [] },
-      'press “Check everything again”',
-      DELETE_TIMEOUT_MS,
-    );
-    return answer?.items?.[0] || { result: 'unknown', reason: 'The backend did not say what happened' };
-  } catch (error) {
-    if (error.isUnknownRoute) error.message = 'Deleting is not switched on yet.';
-    throw error;
-  }
+  const answer = await sendChange(
+    'POST',
+    addressOf(workspace, 'tasks', key, 'cleanup'),
+    { ids: [id], confirmLoss: isLossConfirmed ? [id] : [] },
+    'press “Check everything again”',
+    DELETE_TIMEOUT_MS,
+  );
+  return answer?.items?.[0] || { result: 'unknown', reason: 'The backend did not say what happened' };
 }
 
 const controlWindows = (workspace, ...command) => (

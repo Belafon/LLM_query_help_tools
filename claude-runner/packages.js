@@ -2,12 +2,13 @@
 const path = require('path');
 const { createRequire } = require('module');
 const { pathToFileURL } = require('url');
+const { withProcessId } = require('./claudeProcess');
 
 const requireFromBackend = createRequire(path.join(__dirname, '..', 'backend', 'package.json'));
 
 async function loadClaudeQuery() {
   const { query } = await import(pathToFileURL(requireFromBackend.resolve('@anthropic-ai/claude-agent-sdk')));
-  return query;
+  return withProcessId(query);
 }
 
 module.exports = {

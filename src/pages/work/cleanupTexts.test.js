@@ -12,6 +12,12 @@ test('the extra tick says what gets lost', () => {
     .toBe('Delete it although 1 changed file is not saved in git and 1 commit is only on this PC');
 });
 
+test('older commits that only the copy has are explained', () => {
+  const finding = '3 older commits only in the history of this copy in libs/a';
+  expect(explainFinding(finding)).toContain('no branch here has any more');
+  expect(describeConfirmation([finding])).toBe('Delete it although 3 older commits are only in this copy');
+});
+
 test('the extra tick points to the warnings when they are many or unknown', () => {
   expect(describeConfirmation(['Something new'])).toBe('Delete it anyway, I read the warning above');
   expect(describeConfirmation(['1 changed file: a', '1 file not in git: b', 'A merge is not finished']))

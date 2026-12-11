@@ -142,7 +142,7 @@ async function removeLinks(links) {
     await restore();
     throw error;
   }
-  return { restore };
+  return { paths: links, restore };
 }
 
 module.exports = {

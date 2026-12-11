@@ -75,9 +75,12 @@ const ColdCacheQuestion = ({ tokens, hasPictures, onSend, onStartNew, onCancel }
   );
 };
 
-const OpenElsewhere = ({ isConnected, onReload }) => (
+const OpenElsewhere = ({ isWorkingHere, isConnected, onReload }) => (
   <div className="chat-note chat-note-cold">
     <p>This session is open in a terminal or VS Code. Type <code>/exit</code> there to continue here.</p>
+    {isWorkingHere && (
+      <p>Claude still works here on your last prompt. The terminal does not know about this work, so wait there until it is finished.</p>
+    )}
     {isConnected
       ? <button type="button" className="work-link" onClick={onReload}>Load the newest messages from there</button>
       : <span className="work-small">The program that runs Claude cannot be reached right now.</span>}
@@ -153,9 +156,7 @@ const ChatEnd = ({ chat, connection, actions, draft, usage, onSent, onStartNew }
 
   return (
     <div className="chat-end" data-part="prompt">
-      {requests.length > 0 && (
-        <RequestCard requests={requests} isConnected={isConnected} onAnswer={actions.answer} ref={requestRef} />
-      )}
+      <RequestCard requests={requests} isConnected={isConnected} onAnswer={actions.answer} ref={requestRef} />
       <div role="alert">
         {session.state === 'failed' && session.lastError && <p className="chat-note chat-note-bad">{session.lastError}</p>}
         {problem && problem !== session.lastError && (
@@ -165,7 +166,14 @@ const ChatEnd = ({ chat, connection, actions, draft, usage, onSent, onStartNew }
           </div>
         )}
       </div>
-      {session.openElsewhere ? <OpenElsewhere isConnected={isConnected} onReload={actions.reload} /> : (
+      {session.openElsewhere ? (
+        <>
+          <OpenElsewhere isWorkingHere={isBusy(session)} isConnected={isConnected} onReload={actions.reload} />
+          {isConnected && isBusy(session) && (
+            <StateLine session={session} usage={usage} isStopping={isStopping} onStop={actions.stop} />
+          )}
+        </>
+      ) : (
         <>
           {session.state === 'interrupted' && !coldPrompt && (
             <InterruptedNote onContinue={() => send({ text: CONTINUE_PROMPT, pictures: [] })} />
@@ -223,7 +231,8 @@ const OpenedSession = ({ session, onClose, onStartNew }) => {
     draft.putBack(prompt);
     actions.forgetPrompt(prompt.clientId);
   };
-  const refusedPrompt = chat.prompts.find(({ status }) => status === 'refused');
+  // The last one first, because each one is put in front of the text in the box
+  const refusedPrompt = chat.prompts.findLast(({ status }) => status === 'refused');
   useEffect(() => {
     if (refusedPrompt) putBack(refusedPrompt);
   });

@@ -223,8 +223,9 @@ function createCleanup({ cockpitDir, getSources, createDevops = createDevopsClie
 
   async function removeItem(task, result, isLossConfirmed) {
     const { item } = result;
-    if (item.kind === 'copy') await remove.copy(item, { config: task.config, isLossConfirmed, linkedSubmodules: result.linkedSubmodules });
-    else if (item.kind === 'folder') await remove.folder(item.path, task.config);
+    if (item.kind === 'copy') {
+      await remove.copy(item, { config: task.config, isLossConfirmed, contents: result.contents, linkedSubmodules: result.linkedSubmodules });
+    } else if (item.kind === 'folder') await remove.folder(item.path, task.config);
     else await remove.branch(item);
   }
 

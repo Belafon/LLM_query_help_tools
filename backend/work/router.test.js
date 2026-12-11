@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const express = require('express');
 const createWorkRouter = require('./router');
+const { createFinishedTask, exists, only, write } = require('./cleanupTestRepos');
 const { createCockpit, item, pullRequest, sources, startFakeDevops } = require('./testWorkspace');
 
 const SESSION = 'session-1';
@@ -10,10 +11,9 @@ const openItems = [item(1001, 'Active'), item(1002), item(1003), item(1004)];
 const joined = { 'priorities.json': { tasks: { 1002: { title: 'Two', priority: 5 } }, doneTogether: [[1003, 1004]] } };
 const JOINED_PATH = '/project/tasks/1003%2B1004';
 
-async function setUp(t, { files, load = async () => sources(openItems), loadQuery, devopsUrl } = {}) {
-  const cockpit = createCockpit(t, files, devopsUrl);
+async function setUp(t, { files, load = async () => sources(openItems), loadQuery, devopsUrl, cockpit = createCockpit(t, files, devopsUrl), cleanupOptions } = {}) {
   const messages = [];
-  const router = createWorkRouter({ cockpitDir: cockpit.cockpitDir, load, loadQuery, broadcast: message => messages.push(message) });
+  const router = createWorkRouter({ cockpitDir: cockpit.cockpitDir, load, loadQuery, cleanupOptions, broadcast: message => messages.push(message) });
   const server = express().use(express.json()).use(router).listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   t.after(() => server.close());
@@ -316,4 +316,29 @@ test('a failed ranking says why, and with nothing to rank the SDK is not loaded'
   const done = await setUp(t, { files: ranked, loadQuery: async () => assert.fail('not needed') });
   await done.send('POST', '/project/rank');
   assert.deepEqual(await waitUntilRanked(done.get).then(({ total, problem }) => [total, problem]), [0, null]);
+});
+
+// ---------- cleaning up ----------
+
+test('the clean-up deletes what was chosen and confirmed, and then the pages load again', async t => {
+  const { world, copy } = createFinishedTask(t);
+  write(`${copy}/extra.txt`);
+  let loads = 0;
+  const { send, get } = await setUp(t, {
+    cockpit: { cockpitDir: `${world.root}/cockpit` }, cleanupOptions: world.cleanupOptions, load: async () => { loads += 1; return sources([]); }
+  });
+  const url = '/project/tasks/4001/cleanup';
+  const { id } = only((await get(url)).items, 'copy');
+
+  const [status, { items }] = await send('POST', url, { ids: [id] });
+  assert.deepEqual([status, items[0].result, items[0].reason], [200, 'skipped', 'Not confirmed: 1 file not in git: extra.txt']);
+  assert.ok(exists(`${copy}/extra.txt`));
+  assert.deepEqual((await send('POST', url, { ids: [id], confirmLoss: [id] }))[1].items.map(item => item.result), ['deleted']);
+  assert.equal(exists(copy), false);
+  const loadsBefore = loads;
+  await get('/project/tasks');
+  assert.equal(loads, loadsBefore + 1);
+
+  assert.deepEqual(await send('POST', url, {}), [400, { error: 'Choose what to delete' }]);
+  assert.equal((await send('POST', '/other/tasks/4001/cleanup', { ids: [id] }))[0], 404);
 });

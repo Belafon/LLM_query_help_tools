@@ -3,17 +3,13 @@
 const fs = require('fs/promises');
 const path = require('path');
 const git = require('./cleanupGit');
+const { readContent, readFileVersions } = require('./cleanupContent');
 const { isSamePath, scanFolder } = require('./cleanupFolders');
 const { describeUsage } = require('./cleanupUsage');
 const { isInside } = require('./folderPaths');
 
 const MAX_NAMES = 3;
 const MAX_FILES_TO_COMPARE = 1000;
-
-// Ignored by git, and made again by a build, an installation or a test run
-const OUTPUT_FOLDERS = new Set(['node_modules', 'bin', 'obj', 'build', 'dist', 'publish', 'generated', '.next', '.turbo', '.vs', 'coverage',
-  'test-results', 'testresults', 'playwright-report', 'logs', 'run-logs']);
-const OUTPUT_FILES = /(\.tsbuildinfo|\.log|^next-env\.d\.ts|^fodyweavers\.xsd)$/i;
 
 const countOf = (count, one, many) => `${count} ${count === 1 ? one : many}`;
 
@@ -28,16 +24,24 @@ const fileFinding = (names, one, many, place, detail = names) => finding(`${coun
 
 // ---------- commits ----------
 
-// Returns a function that says which commits reachable from `tips` are not on the server and not in a merged PR
+// Returns a function that says which commits reachable from `tips` are not on the server and not in a merged PR.
+// `history` are commits that were checked out earlier. Without a branch, only the copy still knows them.
 function createCommitCheck({ server, mergedPullRequests }) {
-  return async function checkCommits(gitFolder, tips, place = '') {
+  return async function checkCommits(gitFolder, tips, { place = '', history = [] } = {}) {
     const branches = await server.branchesOf(await git.readRemoteUrl(gitFolder));
-    if (!branches) return [finding(`DevOps does not know the server of this repo${place}, so it is not known if its commits are saved there`, tips)];
+    if (!branches) return [finding(`DevOps does not know the server of this repo${place}, so it is not known if its commits are saved there`, [tips, history])];
     const known = [...branches.commits, ...mergedPullRequests.map(pullRequest => pullRequest.commit)];
     // The target branch only grows. Its last known commit is still on the server, even when the newest one was not fetched.
     if (branches.target) known.push(...(await git.readRefs(gitFolder, `refs/remotes/origin/${branches.target}`)).map(ref => ref.commit));
-    const commits = await git.findCommitsOnlyIn(gitFolder, tips, known);
-    return commits.length ? [finding(`${countOf(commits.length, 'commit', 'commits')} not found on the server${place}`, commits)] : [];
+    const ownBranches = history.length ? (await git.readRefs(gitFolder, 'refs/heads', 'refs/tags')).map(ref => ref.commit) : [];
+    const [commits, older] = await Promise.all([
+      git.findCommitsOnlyIn(gitFolder, tips, known),
+      git.findCommitsOnlyIn(gitFolder, history, [...known, ...tips, ...ownBranches])
+    ]);
+    return [
+      ...(commits.length ? [finding(`${countOf(commits.length, 'commit', 'commits')} not found on the server${place}`, commits)] : []),
+      ...(older.length ? [finding(`${countOf(older.length, 'older commit', 'older commits')} only in the history of this copy${place}`, older)] : [])
+    ];
   };
 }
 
@@ -48,31 +52,8 @@ function describeStashes(stashes, { branch, commit }) {
 
 // ---------- files ----------
 
-// A changed file can change again after the user confirmed its loss
-async function describeFileVersions(folder, names) {
-  return Promise.all(names.map(async name => {
-    const stats = await fs.lstat(path.join(folder, name)).catch(() => null);
-    return `${name} ${stats ? `${stats.size} ${stats.mtimeMs}` : 'missing'}`;
-  }));
-}
-
-const isOutput = name => name.split('/').some((part, index, parts) =>
-  index < parts.length - 1 && OUTPUT_FOLDERS.has(part.toLowerCase())) || OUTPUT_FILES.test(path.posix.basename(name));
-
-async function listIgnoredFiles(folder, ignored) {
-  const perEntry = await Promise.all(ignored.filter(name => !isOutput(name)).map(async name => {
-    if (!name.endsWith('/')) return [name];
-    // The folder itself can be a link. Only the link would be deleted.
-    if ((await fs.lstat(path.join(folder, name.slice(0, -1)))).isSymbolicLink()) return [];
-    const { files } = await scanFolder(path.join(folder, name), { skipFolder: part => OUTPUT_FOLDERS.has(part.toLowerCase()) });
-    return files.map(file => path.relative(folder, file).replace(/\\/g, '/'));
-  }));
-  return perEntry.flat().filter(name => !OUTPUT_FILES.test(path.posix.basename(name)));
-}
-
 // Builds also copy files that are in git, for example settings. Nothing is lost with such a copy.
-async function findIgnoredFilesNotInGit(folder, ignored, knownHashes) {
-  const names = await listIgnoredFiles(folder, ignored);
+async function findIgnoredFilesNotInGit(folder, names, knownHashes) {
   if (names.length > MAX_FILES_TO_COMPARE) return names;
   const hashes = await git.hashFiles(folder, names);
   return names.filter((name, index) => !hashes[index].some(hash => knownHashes.has(hash)));
@@ -86,19 +67,18 @@ async function findHiddenChanges(folder, hiddenFromStatus) {
   return existing.filter((file, index) => !hashes[index].includes(file.hash)).map(file => file.path);
 }
 
-async function checkFiles(folder, tracked, place) {
-  const status = await git.readStatus(folder);
-  const changed = status.changed.map(file => file.path);
+async function checkFiles({ folder, tracked, changed: changedFiles, untracked, ignored: ignoredFiles, versions }, place) {
+  const changed = changedFiles.map(file => file.path);
   const [ignored, hidden] = await Promise.all([
-    findIgnoredFilesNotInGit(folder, status.ignored, tracked.hashes),
+    findIgnoredFilesNotInGit(folder, ignoredFiles, tracked.hashes),
     findHiddenChanges(folder, tracked.hiddenFromStatus)
   ]);
-  const versionsOf = names => describeFileVersions(folder, names);
+  const versionsOf = names => names.map(name => [name, versions.get(name)]);
   const findings = [];
-  if (changed.length) findings.push(fileFinding(changed, 'changed file', 'changed files', place, [status.changed.map(file => file.line), await versionsOf(changed)]));
-  if (status.untracked.length) findings.push(fileFinding(status.untracked, 'file not in git', 'files not in git', place, await versionsOf(status.untracked)));
-  if (ignored.length) findings.push(fileFinding(ignored, 'file that git ignores', 'files that git ignores', place, await versionsOf(ignored)));
-  if (hidden.length) findings.push(fileFinding(hidden, 'changed file that git was told to skip', 'changed files that git was told to skip', place, await versionsOf(hidden)));
+  if (changed.length) findings.push(fileFinding(changed, 'changed file', 'changed files', place, [changedFiles.map(file => file.line), versionsOf(changed)]));
+  if (untracked.length) findings.push(fileFinding(untracked, 'file not in git', 'files not in git', place, versionsOf(untracked)));
+  if (ignored.length) findings.push(fileFinding(ignored, 'file that git ignores', 'files that git ignores', place, versionsOf(ignored)));
+  if (hidden.length) findings.push(fileFinding(hidden, 'changed file that git was told to skip', 'changed files that git was told to skip', place, versionsOf(hidden)));
   if (tracked.linkPaths.length) findings.push(fileFinding(tracked.linkPaths, 'link that is in git', 'links that are in git', place));
   return findings;
 }
@@ -107,16 +87,17 @@ async function checkFiles(folder, tracked, place) {
 
 // Everything in a repo that disappears together with the copy: all its branches, tags and stashes
 async function checkLostRepo(gitFolder, place, context) {
-  const [refs, stashes, worktrees, headCommit] = await Promise.all([
+  const [refs, stashes, worktrees, headCommit, history] = await Promise.all([
     git.readRefs(gitFolder, 'refs/heads', 'refs/tags'),
     git.readStashes(gitFolder),
     git.readWorktrees(gitFolder),
-    git.readHeadCommit(gitFolder)
+    git.readHeadCommit(gitFolder),
+    git.readHeadHistory(gitFolder)
   ]);
   const tips = [headCommit, ...refs.map(ref => ref.commit)].filter(Boolean);
   return {
     findings: [
-      ...await context.checkCommits(gitFolder, [...new Set(tips)], place),
+      ...await context.checkCommits(gitFolder, [...new Set(tips)], { place, history }),
       ...(stashes.length ? [finding(`${countOf(stashes.length, 'stash', 'stashes')}${place}`, stashes.map(stash => stash.commit))] : [])
     ],
     blockers: worktrees.length ? [`Other repo copies were made from its submodule: ${listNames(worktrees.map(copy => copy.path))}`] : []
@@ -126,18 +107,18 @@ async function checkLostRepo(gitFolder, place, context) {
 // Returns what would be lost in this working folder, and in the submodules in it
 async function checkWorkingFolder(folder, context, { name = '' } = {}) {
   const place = name ? ` in ${name}` : '';
-  const { gitFolder, commonFolder, commit, isWorktree } = await git.describeWorkingFolder(folder);
-  const tracked = await git.readTrackedFiles(folder);
-  const submodules = await Promise.all(tracked.submodulePaths.map(async submodulePath => ({
+  const content = await readContent(folder, { isRepo: true });
+  const { gitFolder, commonFolder, commit, isWorktree, history } = content;
+  const submodules = await Promise.all(content.tracked.submodulePaths.map(async submodulePath => ({
     folder: path.join(folder, submodulePath), name: name ? `${name}/${submodulePath}` : submodulePath,
     hasGit: await fs.lstat(path.join(folder, submodulePath, '.git')).then(() => true, () => false)
   })));
 
   const [files, unfinished, commits, ...inner] = await Promise.all([
-    checkFiles(folder, tracked, place),
+    checkFiles(content, place),
     git.readUnfinishedWork(gitFolder),
     // A submodule with a repo of its own is checked as a whole in checkLostRepo
-    isWorktree ? context.checkCommits(commonFolder, [commit], place) : [],
+    isWorktree ? context.checkCommits(commonFolder, [commit], { place, history }) : [],
     ...submodules.map(submodule => (submodule.hasGit ? checkWorkingFolder(submodule.folder, context, submodule) : checkUnknownFiles(submodule)))
   ]);
   return {
@@ -147,7 +128,8 @@ async function checkWorkingFolder(folder, context, { name = '' } = {}) {
     lostRepos: [...(isWorktree ? [] : [{ gitFolder, name }]), ...inner.flatMap(result => result.lostRepos)],
     // Submodules can be linked to a repo that stays. Its note about them is removed after the copy.
     linkedSubmodules: [...(isWorktree && name ? [{ folder, commonFolder }] : []), ...inner.flatMap(result => result.linkedSubmodules)],
-    repoFolders: [folder, ...inner.flatMap(result => result.repoFolders)],
+    // What cleanupRemove.js compares directly before the copy is deleted
+    contents: [content, ...inner.flatMap(result => result.contents)],
     findings: [
       ...files,
       ...(unfinished ? [finding(`A ${unfinished} is not finished${place}`)] : []),
@@ -157,16 +139,13 @@ async function checkWorkingFolder(folder, context, { name = '' } = {}) {
   };
 }
 
-// Git says nothing about files in the folder of a submodule that was not set up
+// The folder of a submodule that was not set up
 async function checkUnknownFiles({ folder, name }) {
-  const files = await scanFolder(folder).then(found => found.files, error => {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  });
-  const names = files.map(file => path.relative(folder, file));
+  const content = await readContent(folder, { isRepo: false });
+  const names = [...content.versions.keys()];
   return {
-    lostRepos: [], linkedSubmodules: [], repoFolders: [],
-    findings: names.length ? [fileFinding(names, 'file that git does not know', 'files that git does not know', ` in ${name}`, await describeFileVersions(folder, names))] : []
+    lostRepos: [], linkedSubmodules: [], contents: [content],
+    findings: names.length ? [fileFinding(names, 'file that git does not know', 'files that git does not know', ` in ${name}`, [...content.versions])] : []
   };
 }
 
@@ -198,9 +177,11 @@ async function checkExistingCopy(copy, context) {
     git.readStashes(copy.commonFolder)
   ]);
   const lost = await checkLostRepos(state.gitFolder, checked.lostRepos, context);
-  const unknownRepos = content.repos.filter(folder => !samePathIn(checked.repoFolders, folder));
+  const checkedRepos = checked.contents.filter(part => part.isRepo).map(part => part.folder);
+  const unknownRepos = content.repos.filter(folder => !samePathIn(checkedRepos, folder));
   return {
     commit: checked.commit,
+    contents: checked.contents,
     linkedSubmodules: checked.linkedSubmodules,
     blockers: [
       ...textsOf(lost),
@@ -218,14 +199,14 @@ async function checkExistingCopy(copy, context) {
 // Only git's note about the copy is left, with the repos of its submodules
 async function checkGoneCopy(copy, context) {
   const gitFolder = await git.findGitFolderOfWorktree(copy.commonFolder, copy.path);
-  const lost = await checkLostRepos(gitFolder, [], context);
+  const [lost, history] = await Promise.all([checkLostRepos(gitFolder, [], context), git.readHeadHistory(gitFolder)]);
   return {
     commit: copy.commit,
     linkedSubmodules: [],
     blockers: [...textsOf(lost), ...(copy.movedTo ? [`It was moved to ${copy.movedTo}, which still needs git's note about it`] : [])],
     findings: [
       finding('Its folder is gone. Only git\'s note about it is left. Do not delete it if you moved the folder'),
-      ...await context.checkCommits(copy.commonFolder, [copy.commit]),
+      ...await context.checkCommits(copy.commonFolder, [copy.commit], { history }),
       ...lost.flatMap(result => result.findings)
     ]
   };
@@ -266,7 +247,7 @@ async function checkFlowFolder(folder, context) {
     return {
       blockers: [...usage.blockers, ...(repos.length ? [`There is a repo in it: ${listNames(repos)}`] : [])],
       findings: [
-        finding(`Plans and reviews of this task: ${countOf(names.length, 'file', 'files')}, not in git`, await describeFileVersions(folder, names)),
+        finding(`Plans and reviews of this task: ${countOf(names.length, 'file', 'files')}, not in git`, [...await readFileVersions(folder, names)]),
         ...describeLinksFromOthers(folder, context.links),
         ...usage.findings.map(text => finding(text))
       ]

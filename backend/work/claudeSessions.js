@@ -358,8 +358,15 @@ function createTranscriptReader(projectsDir) {
 
 function parseAgents(output) {
   const agents = JSON.parse(output);
-  // Old background sessions stay in the list without a process. Nobody has them open.
-  return new Map(agents.filter(agent => agent.pid && agent.sessionId).map(agent => [agent.sessionId, { isBusy: agent.status === 'busy' }]));
+  const open = new Map();
+  for (const { sessionId, pid, status } of agents) {
+    // Old background sessions stay in the list without a process. Nobody has them open.
+    if (!pid || !sessionId) continue;
+    // The same session can be open in two processes
+    const { isBusy = false, pids = [] } = open.get(sessionId) || {};
+    open.set(sessionId, { isBusy: isBusy || status === 'busy', pids: [...pids, pid] });
+  }
+  return open;
 }
 
 // Returns null when it is not known which sessions are open

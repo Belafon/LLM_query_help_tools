@@ -60,7 +60,7 @@ async function setUp(t, { loaded = {}, settings = {}, more = {}, startRunnerAnsw
   return {
     ...cockpit, at, send, runner,
     describe: async url => (await send('GET', url))[1],
-    start: (key, values) => send('POST', `${key}/sessions`, { prompt: '/task-flow full', clientId: randomUUID(), ...values })
+    start: (key, values) => send('POST', `${key}/sessions`, { prompt: '/task-flow full', desktop: 1, clientId: randomUUID(), ...values })
   };
 }
 
@@ -187,6 +187,18 @@ test('a session can be started for a subtask, and nothing starts when it could n
   write('tasks.json', '[]');
   assert.equal((await start('1001'))[0], 502);
   assert.equal(runner.claude.processes.length, 1);
+});
+
+test('a prompt that was prepared for another desktop is not started', async t => {
+  const { start, describe, send, read, runner } = await setUp(t);
+  const { desktop } = await describe('1001/start');
+  assert.deepEqual([desktop, (await send('PATCH', '1001', { desktop: 2 }))[0]], [1, 200]);
+  assert.deepEqual(await start('1001', { desktop }), [409, {
+    error: 'The task is on another desktop now. Nothing was started. Check the prompt for desktop 2, then press Start Claude again.'
+  }]);
+  assert.equal((await start('1001', { desktop: undefined }))[0], 400);
+  assert.deepEqual([runner.claude.processes.length, read('tasks.json').tasks[1001].sessions], [0, undefined]);
+  assert.equal((await start('1001', { desktop: 2 }))[0], 200);
 });
 
 test('when the runner does not start, the page gets a clear sentence', async t => {

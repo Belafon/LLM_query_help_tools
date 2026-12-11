@@ -231,9 +231,10 @@ test('a prompt is only what the user typed', () => {
 
 test('only sessions with a process are open', () => {
   const agents = parseAgents(JSON.stringify([
-    { pid: 1, sessionId: 'a', status: 'busy' }, { pid: 2, sessionId: 'b', status: 'idle' }, { sessionId: 'c', kind: 'background', state: 'blocked' }
+    { pid: 1, sessionId: 'a', status: 'busy' }, { pid: 2, sessionId: 'b', status: 'idle' }, { sessionId: 'c', kind: 'background', state: 'blocked' },
+    { pid: 3, sessionId: 'a', status: 'idle' }
   ]));
-  assert.deepEqual([...agents], [['a', { isBusy: true }], ['b', { isBusy: false }]]);
+  assert.deepEqual([...agents], [['a', { isBusy: true, pids: [1, 3] }], ['b', { isBusy: false, pids: [2] }]]);
 });
 
 test('a busy session works only when its turn or one of its subagents still runs', async t => {

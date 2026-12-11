@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { readStartPrompt, readStartTry, saveStartPrompt, saveStartTry } from './chat/chatStorage';
+import { readStartPrompts, readStartTry, saveStartPrompts, saveStartTry } from './chat/chatStorage';
 import { fetchSessionStart } from './workApi';
 
 /**
@@ -29,20 +29,29 @@ export function useStartInfo(workspace, taskKey, subtask, subtaskIds) {
 /** "question" is what the user typed in the chat of an older session. Empty without one. */
 export const addQuestion = (prompt, question) => (question ? `${prompt}\n\nMy next question:\n${question}` : prompt);
 
-/** The prepared prompt, or what the user made of it. Each choice keeps its own changes, also after a reload. */
-export function useStartPrompt(formName, prepared = '') {
+/**
+ * The prepared prompt, or what the user made of it. Each choice keeps its own changes, also after a reload.
+ * A changed prompt is only for the desktop it was written for, because it can name the test database of that desktop.
+ * After the task moved, "otherPrompts" are the texts for its earlier desktops: [{ desktop, text }].
+ */
+export function useStartPrompt(formName, desktop, prepared = '') {
   const [changes, setChanges] = useState({});
-  const changed = formName in changes ? changes[formName] : readStartPrompt(formName);
+  const prompts = changes[formName] || readStartPrompts(formName);
+  const changed = prompts[desktop] ?? null;
 
-  const change = text => {
-    setChanges({ ...changes, [formName]: text });
-    saveStartPrompt(formName, text);
+  const save = newPrompts => {
+    setChanges({ ...changes, [formName]: newPrompts });
+    saveStartPrompts(formName, newPrompts);
   };
+  const { [desktop]: own, ...others } = prompts;
   return {
     prompt: changed ?? prepared,
     isChanged: changed !== null && changed !== prepared,
-    setPrompt: change,
-    resetPrompt: () => change(null),
+    otherPrompts: Object.entries(others).map(([number, text]) => ({ desktop: number, text })),
+    setPrompt: text => save({ ...prompts, [desktop]: text }),
+    resetPrompt: () => save(others),
+    forgetOtherPrompts: () => save(own === undefined ? {} : { [desktop]: own }),
+    forgetAllPrompts: () => save({}),
   };
 }
 

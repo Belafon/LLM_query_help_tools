@@ -1,6 +1,7 @@
 import React from 'react';
 import { NavLink, useParams } from 'react-router-dom';
 import DesktopStrip from './DesktopStrip';
+import ProjectSwitch from './ProjectSwitch';
 import { SHOW_ALL_KEYS } from './shortcuts/shortcutTexts';
 import SmallMenu from './SmallMenu';
 import { useWork } from './WorkActions';
@@ -27,6 +28,7 @@ const WindowsMenu = () => {
 /** "activeCounts" maps a desktop number to its number of active tasks, or is null while that is unknown. */
 const WorkTabs = ({ workspace, activeCounts, children }) => (
   <div className="work-top" data-part="tabs">
+    <ProjectSwitch workspace={workspace} />
     <nav className="work-tabs" aria-label="My work and desktops">
       <NavLink className="work-tab" to={workPath(workspace)}>My work</NavLink>
       {DESKTOP_NUMBERS.map(number => {

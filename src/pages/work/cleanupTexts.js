@@ -38,6 +38,11 @@ const FINDING_RULES = [
     explain: 'A commit is a saved step of the work. This work is only on this PC.',
     although: count => `${countOf(count, 'commit is', 'commits are')} only on this PC`,
   },
+  {
+    pattern: /^(\d+) older commits? only in the history of this copy/,
+    explain: 'These are saved steps that no branch here has any more, for example after a rebase or when a commit was replaced. Often the server has a newer version of the same work.',
+    although: count => `${countOf(count, 'older commit is', 'older commits are')} only in this copy`,
+  },
   { pattern: /^\d+ stash(?:es)? made here/, explain: 'A stash is a set of changes that was put aside. It is not deleted.' },
   {
     pattern: /^(\d+) stash(?:es)?/,

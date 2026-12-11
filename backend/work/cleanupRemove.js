@@ -2,6 +2,7 @@
 // It relies on cleanup.js for everything else: that the checks passed just now, or that the user confirmed the loss.
 const fs = require('fs/promises');
 const git = require('./cleanupGit');
+const { hasChanged } = require('./cleanupContent');
 const { exists, findPlaceProblem, isFolderInUse, removeLinks, scanFolder } = require('./cleanupFolders');
 
 // Nothing was deleted
@@ -20,13 +21,22 @@ async function prepareFolder(folder, config) {
 
 const isRefusedBecauseOfSubmodules = error => /containing submodules/.test(error.message);
 
-async function removeWithGit(copy, isLossConfirmed) {
-  try {
-    await git.removeWorktree(copy.commonFolder, copy.path, { isForced: isLossConfirmed });
-  } catch (error) {
-    if (isLossConfirmed || !isRefusedBecauseOfSubmodules(error)) throw error;
-    await git.removeWorktree(copy.commonFolder, copy.path, { isForced: true });
+async function refuseWhenChanged(contents, removedLinks) {
+  if (await hasChanged(contents, removedLinks)) throw new NotDeletedError('Something in this copy changed just now. Check everything again');
+}
+
+// With "--force" git looks at nothing, and without it git does not mind ignored files. So the last look is always our own.
+async function removeWithGit(copy, { isLossConfirmed, contents, removedLinks }) {
+  if (!isLossConfirmed) {
+    await refuseWhenChanged(contents, removedLinks);
+    try {
+      return await git.removeWorktree(copy.commonFolder, copy.path);
+    } catch (error) {
+      if (!isRefusedBecauseOfSubmodules(error)) throw error;
+    }
   }
+  await refuseWhenChanged(contents, removedLinks);
+  return git.removeWorktree(copy.commonFolder, copy.path, { isForced: true });
 }
 
 async function describeRest(folder, error) {
@@ -41,7 +51,7 @@ async function forgetLinkedSubmodules(linkedSubmodules) {
   for (const { commonFolder, folder } of linkedSubmodules) await git.removeWorktree(commonFolder, folder).catch(() => {});
 }
 
-async function removeCopy(copy, { config, isLossConfirmed, linkedSubmodules }) {
+async function removeCopy(copy, { config, isLossConfirmed, contents, linkedSubmodules }) {
   if (copy.isGone) {
     const problem = await findPlaceProblem(copy.path, config, { isGone: true });
     if (problem) throw new NotDeletedError(problem);
@@ -50,8 +60,12 @@ async function removeCopy(copy, { config, isLossConfirmed, linkedSubmodules }) {
   const links = await prepareFolder(copy.path, config);
   let gitError = null;
   try {
-    await removeWithGit(copy, isLossConfirmed);
+    await removeWithGit(copy, { isLossConfirmed, contents, removedLinks: links.paths });
   } catch (error) {
+    if (error instanceof NotDeletedError) {
+      await links.restore();
+      throw error;
+    }
     gitError = error;
   }
   if (await exists(copy.path)) {

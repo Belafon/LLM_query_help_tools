@@ -14,6 +14,7 @@ const isProcessGone = state => state === 'failed' || state === 'interrupted';
  * Takes care that no prompt gets lost and none is sent twice. The runner confirms a prompt with a message that has
  * the same id. Until then the prompt is sent again after every reconnect; the runner ignores an id that it knows.
  * A prompt that stays without confirmation, or that Claude never read, comes back as a "promptUnconfirmed" event.
+ * When the runner refuses a prompt, also one that it has confirmed before, its "error" event gets the "prompt".
  *
  * onEvents gets a list of events, onConnectionChange gets { isConnected, problem }.
  */
@@ -58,9 +59,14 @@ export function connectToSession({ sessionId, cwd, onEvents, onConnectionChange 
     confirmedPrompts.set(clientId, sent.prompt);
   }
 
-  function forgetSentPrompt(clientId) {
-    clearTimeout(sentPrompts.get(clientId)?.timer);
+  /** Returns the prompt, or undefined when it is not one of this page. */
+  function forgetPrompt(clientId) {
+    const sent = sentPrompts.get(clientId);
+    const prompt = sent?.prompt || confirmedPrompts.get(clientId);
+    clearTimeout(sent?.timer);
     sentPrompts.delete(clientId);
+    confirmedPrompts.delete(clientId);
+    return prompt;
   }
 
   /** A process that ended may have left prompts behind that Claude never read. They are not in the conversation then. */
@@ -91,11 +97,11 @@ export function connectToSession({ sessionId, cwd, onEvents, onConnectionChange 
 
   function handleEvent(event) {
     if (event.sessionId !== sessionId) return;
+    if (event.type === 'error' && event.clientId) return addEvent({ ...event, prompt: forgetPrompt(event.clientId) });
     addEvent(event);
     if (event.type === 'state') handleState(event);
     else if (event.type === 'messages') handleMessages(event);
     else if (event.type === 'message') confirmPrompt(event.message.id);
-    else if (event.type === 'error' && event.clientId) forgetSentPrompt(event.clientId);
   }
 
   // ---------- connection ----------

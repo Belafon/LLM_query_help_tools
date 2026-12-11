@@ -41,6 +41,7 @@ function createFakeProcess({ prompt, options }) {
 
   const fake = Object.assign(readMessages(), {
     options,
+    isRunning: () => !isEnded && !failure,
     prompts: [],
     interruptCount: 0,
     emit: (...messages) => {
@@ -82,13 +83,16 @@ function createFakeProcess({ prompt, options }) {
   return fake;
 }
 
+const FIRST_PROCESS_ID = 5000;
+
 function createFakeClaude() {
   const processes = [];
   return {
     processes,
     query: request => {
-      processes.push(createFakeProcess(request));
-      return processes[processes.length - 1];
+      const fake = Object.assign(createFakeProcess(request), { pid: FIRST_PROCESS_ID + processes.length });
+      processes.push(fake);
+      return fake;
     },
     waitForProcess: count => waitUntil(() => processes.length >= count && processes[count - 1], `process ${count}`)
   };
@@ -164,6 +168,18 @@ function writeTranscript(folders, entries, { cwd = folders.desktop, sessionId = 
   return sessionId;
 }
 
+// Like "claude agents", which also lists the processes of the runner
+function listOpenSessions(claude, openSessions) {
+  const open = new Map(openSessions);
+  for (const { pid, options } of claude.processes.filter(fake => fake.isRunning())) {
+    const id = options.resume || options.sessionId;
+    const { pids = [] } = open.get(id) || {};
+    open.set(id, { isBusy: true, pids: [pid, ...pids] });
+  }
+  return open;
+}
+
+// `openSessions` are the ones in terminals: a map from the session id to { isBusy, pids }
 async function startRunner(test, { folders = createFolders(test), openSessions = new Map(), ...options } = {}) {
   const claude = createFakeClaude();
   const logged = [];
@@ -175,7 +191,7 @@ async function startRunner(test, { folders = createFolders(test), openSessions =
     readDefaultMode: () => 'default',
     idleMs: 60000,
     query: claude.query,
-    listOpenSessions: async () => openSessions,
+    listOpenSessions: async () => listOpenSessions(claude, openSessions),
     log: text => logged.push(text),
     ...options
   });

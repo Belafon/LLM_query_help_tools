@@ -8,7 +8,7 @@ const { normalizePath } = require('./folderPaths');
 const { changeJson } = require('./jsonFiles');
 const { linkSessions } = require('./sessionLinks');
 const { describeStatuses } = require('./statusView');
-const { InputError, changeTaskSettings, changeLinkedSession } = require('./taskSettings');
+const { ConflictError, InputError, changeTaskSettings, changeLinkedSession } = require('./taskSettings');
 const { readReportedLinks } = require('./workspaceFiles');
 const { buildChoices } = require('./startPrompts');
 const { listSkills } = require('./sessionSkills');
@@ -154,10 +154,15 @@ function createSessionStart({ cockpitDir, overview, requireRunner, runnerUrl, cl
       };
     },
 
-    async start(context, { prompt, mode, model, subtask = null, clientId }) {
+    async start(context, { prompt, desktop: preparedFor, mode, model, subtask = null, clientId }) {
       if (!clientId) throw new InputError('"clientId" is missing.');
+      if (!preparedFor) throw new InputError('"desktop" is missing. Reload the page.');
       checkSubtask(context, subtask);
       const { facts, desktop, additionalDirectories } = await prepare(context);
+      // The prompt names the test database of the desktop that it was prepared for
+      if (preparedFor !== desktop.number) {
+        throw new ConflictError(`The task is on another desktop now. Nothing was started. Check the prompt for desktop ${desktop.number}, then press Start Claude again.`);
+      }
       await requireRunner();
       const sessionId = await askRunner(runnerUrl, {
         cwd: desktop.folder, additionalDirectories, title: facts.task.title, prompt, mode, model, clientId

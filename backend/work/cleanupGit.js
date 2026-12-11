@@ -91,6 +91,16 @@ async function readHeadCommit(gitFolder) {
   return output.trim() || null;
 }
 
+// All commits that were checked out in this repo or worktree, oldest first. Git still finds them here when no branch has them.
+async function readHeadHistory(gitFolder) {
+  const log = await fs.readFile(path.join(gitFolder, 'logs', 'HEAD'), 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return '';
+    throw error;
+  });
+  // Each line starts with the commit before and the commit after. Before the first one there are only zeros.
+  return splitOutput(log, '\n').flatMap(line => line.split(' ', 2)).filter(commit => !/^0+$/.test(commit));
+}
+
 // The folder in the main clone that has the state of one copy
 async function findGitFolderOfWorktree(commonFolder, copyPath) {
   const notes = path.join(commonFolder, 'worktrees');
@@ -188,6 +198,6 @@ function removeWorktree(commonFolder, folder, { isForced = false } = {}) {
 const deleteBranch = (commonFolder, branch) => changeRepo(commonFolder, ['branch', '-D', '--', branch]);
 
 module.exports = {
-  readRemoteUrl, readRefs, readCurrentBranch, readHeadCommit, findGitFolderOfWorktree, readStashes, readWorktrees, findCommitsOnlyIn, readUnfinishedWork, findModuleRepos,
+  readRemoteUrl, readRefs, readCurrentBranch, readHeadCommit, readHeadHistory, findGitFolderOfWorktree, readStashes, readWorktrees, findCommitsOnlyIn, readUnfinishedWork, findModuleRepos,
   describeWorkingFolder, readStatus, readTrackedFiles, hashFiles, removeWorktree, deleteBranch
 };

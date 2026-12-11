@@ -66,8 +66,10 @@ function addRequest(chat, { sessionId, type, ...request }) {
   };
 }
 
-function showProblem(chat, { clientId, message }) {
-  if (clientId) return { ...chat, problem: message, prompts: markPrompt(chat.prompts, clientId, 'refused') };
+/** "prompt" is a prompt of this page that was refused. Without it, the prompt was sent by another window. */
+function showProblem(chat, { clientId, message, prompt }) {
+  const refused = prompt || chat.prompts.find(known => known.clientId === clientId);
+  if (clientId) return { ...(refused ? takeBack(chat, refused, 'refused') : chat), problem: message };
   return {
     ...chat,
     problem: message,
@@ -76,9 +78,12 @@ function showProblem(chat, { clientId, message }) {
   };
 }
 
-const markPrompt = (prompts, clientId, status) => (
-  prompts.map(prompt => (prompt.clientId === clientId ? { ...prompt, status } : prompt))
-);
+/** The runner can have confirmed the prompt already, and then it is in the conversation. */
+const takeBack = (chat, prompt, status) => ({
+  ...chat,
+  messages: chat.messages.filter(message => message.id !== prompt.clientId),
+  prompts: [...chat.prompts.filter(({ clientId }) => clientId !== prompt.clientId), { ...prompt, status }],
+});
 
 const changes = {
   // ---------- events of the runner ----------
@@ -93,11 +98,7 @@ const changes = {
   error: showProblem,
 
   // ---------- events of this page ----------
-  promptUnconfirmed: (chat, { prompt }) => ({
-    ...chat,
-    messages: chat.messages.filter(message => message.id !== prompt.clientId),
-    prompts: [...chat.prompts.filter(({ clientId }) => clientId !== prompt.clientId), { ...prompt, status: 'unconfirmed' }],
-  }),
+  promptUnconfirmed: (chat, { prompt }) => takeBack(chat, prompt, 'unconfirmed'),
   promptSent: (chat, { prompt }) => ({ ...chat, problem: '', prompts: [...chat.prompts, { ...prompt, status: 'sending' }] }),
   promptForgotten: (chat, { clientId }) => ({
     ...chat, prompts: chat.prompts.filter(prompt => prompt.clientId !== clientId),

@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const { removeCopy } = require('./cleanupRemove');
 const { BRANCH, createFinishedTask, createWorld, commitFile, copyAt, exists, git, only, outcomes, write } = require('./cleanupTestRepos');
 
 test('a copy whose branch was merged by squash is deleted with its branch', async t => {
@@ -82,6 +83,34 @@ test('a commit that only a detached HEAD has', async t => {
   assert.equal(git(copy, 'rev-parse', 'HEAD'), commit);
   assert.equal((await world.remove([item.id], [item.id]))[0].result, 'deleted');
   assert.equal(world.readLog().pop().commit, commit);
+});
+
+test('commits that only the history of the copy still has', async t => {
+  const { world, copy } = createFinishedTask(t);
+  const findingsOf = async () => only(await world.items(), 'copy').findings;
+  // Every change of a commit leaves the older one behind
+  commitFile(copy, 'fixed.txt');
+  git(copy, 'reset', '--quiet', '--hard', 'HEAD~1');
+  const older = ['1 older commit only in the history of this copy'];
+  assert.deepEqual(await findingsOf(), older);
+
+  // A commit on another local branch is not lost with the copy
+  git(copy, 'branch', 'other', 'HEAD@{1}');
+  assert.deepEqual(await findingsOf(), []);
+  git(copy, 'branch', '-D', 'other');
+
+  const { id } = only(await world.items(), 'copy');
+  assert.deepEqual(outcomes(await world.remove([id])), [['copy', 'skipped', `Not confirmed: ${older[0]}`]]);
+  fs.rmSync(copy, { recursive: true });
+  assert.deepEqual((await findingsOf()).slice(1), older);
+});
+
+test('an ignored file that appears after the check is not lost', async t => {
+  const { world, copy } = createFinishedTask(t);
+  const cleanup = world.createCleanup({ remove: { copy: (...args) => { write(`${copy}/.env`); return removeCopy(...args); } } });
+  const { id } = only(await world.items(), 'copy');
+  assert.equal((await cleanup.removeItems('project', '4001', { ids: [id] })).items[0].result, 'skipped');
+  assert.ok(exists(`${copy}/.env`));
 });
 
 test('a stash made in the copy', async t => {

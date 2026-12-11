@@ -26,8 +26,8 @@ function describeError(error, otherStatus) {
   return [error instanceof InputError ? 400 : otherStatus, { error: error.message }];
 }
 
-// `broadcast` sends a message to all open pages. `load`, `loadQuery`, `startRunner`, `runnerUrl` and `desktopWindows` are replaced in tests.
-function createWorkRouter({ cockpitDir = COCKPIT_DIR, load = id => loadSources(cockpitDir, id), loadQuery, broadcast, startRunner = ensureRunner, runnerUrl = 'http://127.0.0.1:3457', desktopWindows = createDesktopWindows() } = {}) {
+// `broadcast` sends a message to all open pages. `load`, `loadQuery`, `startRunner`, `runnerUrl` and `desktopWindows` are replaced in tests, and so are the functions in `cleanupOptions`.
+function createWorkRouter({ cockpitDir = COCKPIT_DIR, load = id => loadSources(cockpitDir, id), loadQuery, broadcast, startRunner = ensureRunner, runnerUrl = 'http://127.0.0.1:3457', desktopWindows = createDesktopWindows(), cleanupOptions = {} } = {}) {
   const router = express.Router();
   const overview = createOverviewSource({ cockpitDir, load });
   const ranker = createRanker({
@@ -41,7 +41,7 @@ function createWorkRouter({ cockpitDir = COCKPIT_DIR, load = id => loadSources(c
   }
   const sessionStart = createSessionStart({ cockpitDir, overview, requireRunner, runnerUrl });
 
-  const cleanup = createCleanup({ cockpitDir, getSources: overview.getSources });
+  const cleanup = createCleanup({ cockpitDir, getSources: overview.getSources, ...cleanupOptions });
 
   // Answers with what `handle` returns, or with one sentence about what went wrong
   const answer = (handle, errorStatus = 500) => async (req, res) => {
@@ -105,7 +105,14 @@ function createWorkRouter({ cockpitDir = COCKPIT_DIR, load = id => loadSources(c
 
   router.get('/:workspace/tasks/:key/cleanup', answer(async req => cleanup.list(await findWorkspace(req), req.params.key), 502));
   router.get('/:workspace/tasks/:key/cleanup/size', answer(async req => cleanup.measure(await findWorkspace(req), req.params.key, req.query.id)));
-  // The route that deletes (POST) follows after its review
+  router.post('/:workspace/tasks/:key/cleanup', answer(async req => {
+    const workspaceId = await findWorkspace(req);
+    try {
+      return await cleanup.removeItems(workspaceId, req.params.key, req.body || {});
+    } finally {
+      overview.forget(workspaceId);
+    }
+  }));
 
   router.get('/:workspace/rank', answer(async req => ranker.stateOf(await findWorkspace(req))));
   router.post('/:workspace/rank', answer(async req => {

@@ -70,6 +70,25 @@ const PromptField = ({ isLoading, startPrompt: { prompt, isChanged, setPrompt, r
   </div>
 );
 
+/** What the user wrote before the task moved to this desktop. It can be copied, but not started here as it is. */
+const OtherPrompts = ({ desktop, startPrompt: { otherPrompts, forgetOtherPrompts } }) => otherPrompts.length > 0 && (
+  <div>
+    {otherPrompts.map(({ desktop: otherDesktop, text }) => (
+      <TextField
+        key={otherDesktop}
+        label={`Your text for desktop ${otherDesktop}, to copy from`}
+        value={text}
+        readOnly
+        spellCheck={false}
+      />
+    ))}
+    <p className="work-small">
+      The task is on desktop {desktop} now, and the prompt above was prepared for it.{' '}
+      <button type="button" className="work-link" onClick={forgetOtherPrompts}>Remove this old text</button>
+    </p>
+  </div>
+);
+
 const SessionFolder = ({ info: { folder, desktop, skills } }) => {
   const { openDialog } = useWork();
   return (
@@ -107,6 +126,7 @@ const StartSession = ({ task, preset, onTouch, onStarted, onShowStarted, onHide 
   const startPrompt = useStartPrompt(
     // An older change of the prompt does not have this question, so it must not replace the prompt
     [taskName, subtask, choice?.id, ...(question ? [question] : [])].join('.'),
+    info?.desktop,
     choice && addQuestion(choice.prompt, question),
   );
   const { prompt } = startPrompt;
@@ -133,6 +153,7 @@ const StartSession = ({ task, preset, onTouch, onStarted, onShowStarted, onHide 
     try {
       const sessionId = await startSession(workspace, task.key, {
         prompt,
+        desktop: info.desktop,
         clientId: findClientId(taskName, prompt),
         // The backend knows the settings of the user better than this page
         ...(mode && { mode }),
@@ -140,13 +161,15 @@ const StartSession = ({ task, preset, onTouch, onStarted, onShowStarted, onHide 
         ...(subtask && { subtask }),
       });
       forgetClientId(taskName);
-      startPrompt.resetPrompt();
+      startPrompt.forgetAllPrompts();
       const session = { id: sessionId, cwd: info.folder, title: task.title, taskKey: task.key, subtask };
       onStarted(session);
       if (isShown.current) onShowStarted(session);
     } catch (error) {
       setFailure(error.message);
       setIsStarting(false);
+      // The task is on another desktop now, which has its own prepared prompt
+      if (error.isConflict) tryAgain();
     }
   };
 
@@ -163,6 +186,7 @@ const StartSession = ({ task, preset, onTouch, onStarted, onShowStarted, onHide 
           onChange={setChoiceId}
         />
         <PromptField isLoading={isLoading} startPrompt={startPrompt} />
+        <OtherPrompts desktop={info.desktop} startPrompt={startPrompt} />
         <SessionFolder info={info} />
       </div>
       <div className="chat-end">

@@ -383,6 +383,8 @@ test('an idle process ends by itself, but not with an open question or a backgro
 
 // ---------- sessions from a terminal ----------
 
+const TERMINAL = { isBusy: false, pids: [1] };
+
 test('continues a session of a terminal and leaves the choice of the model to Claude', async t => {
   const folders = createFolders(t);
   const sessionId = writeTranscript(folders, [savedPrompt('Old question', 1), savedAnswer('m1', 'Old answer', 2)]);
@@ -401,7 +403,7 @@ test('continues a session of a terminal and leaves the choice of the model to Cl
 test('a session that is open elsewhere is refused until it is closed there', async t => {
   const folders = createFolders(t);
   const sessionId = writeTranscript(folders, [savedPrompt('Question', 1), savedAnswer('m1', 'Answer', 2)]);
-  const runner = await startRunner(t, { folders, openSessions: new Map([[sessionId, { isBusy: false }]]) });
+  const runner = await startRunner(t, { folders, openSessions: new Map([[sessionId, TERMINAL]]) });
   const page = await runner.connect(sessionId);
   await page.next('state', state => state.openElsewhere);
   const clientId = page.prompt('Hi');
@@ -417,10 +419,65 @@ test('a session that is open elsewhere is refused until it is closed there', asy
   const claude = await runner.claude.waitForProcess(1);
 
   // The list then also has the runner's own process
-  runner.openSessions.set(sessionId, { isBusy: true });
   await runner.sessions.updateOpenElsewhere();
   claude.emit(textAnswer('m2', 'Hello'));
   assert.equal((await page.next('state', state => state.state === 'working')).openElsewhere, false);
+});
+
+test('a session that was opened in a terminal during the idle minutes is left to the terminal', async t => {
+  const { runner, id, claude, page } = await openSession(t);
+  runner.openSessions.set(id, TERMINAL);
+  const clientId = page.prompt('Hi');
+  const refused = await page.next('error');
+  assert.match(refused.message, /open in a terminal or VS Code/);
+  assert.equal(refused.clientId, clientId);
+  await waitUntil(() => runner.sessions.countRunning() === 0, 'the end of the process');
+  assert.deepEqual([claude.prompts.length, page.received.findLast(event => event.type === 'state').openElsewhere], [1, true]);
+
+  runner.openSessions.clear();
+  await runner.sessions.updateOpenElsewhere();
+  await page.next('state', state => !state.openElsewhere);
+  page.prompt('Hi', clientId);
+  await runner.claude.waitForProcess(2);
+});
+
+test('the regular check ends the idle process too, also when no page shows the session', async t => {
+  const { runner, id, page } = await openSession(t);
+  await runner.sessions.updateOpenElsewhere();
+  assert.equal(runner.sessions.countRunning(), 1);
+  await page.close();
+  runner.openSessions.set(id, TERMINAL);
+  await runner.sessions.updateOpenElsewhere();
+  await waitUntil(() => runner.sessions.countRunning() === 0, 'the end of the process');
+});
+
+test('while Claude works here, a terminal with the same session does not stop it, but the page says it', async t => {
+  const { runner, id, claude, page } = await openSession(t);
+  page.prompt('Long work');
+  await page.nextState('working');
+  await waitUntil(() => claude.prompts.length === 2, 'the prompt');
+  runner.openSessions.set(id, TERMINAL);
+  await runner.sessions.updateOpenElsewhere();
+  assert.equal((await page.next('state', state => state.openElsewhere)).state, 'working');
+
+  // Also after the terminal was closed, this process does not know what was said there
+  runner.openSessions.clear();
+  await runner.sessions.updateOpenElsewhere();
+  page.prompt('More');
+  assert.match((await page.next('error')).message, /Wait until Claude is finished here/);
+  assert.deepEqual([runner.sessions.countRunning(), claude.prompts.length], [1, 2]);
+
+  claude.finish();
+  await waitUntil(() => runner.sessions.countRunning() === 0, 'the end of the process');
+  page.prompt('More');
+  await runner.claude.waitForProcess(2);
+});
+
+test('prompts keep their order although each one is checked first', async t => {
+  const { claude, page } = await openSession(t);
+  for (const text of ['1', '2', '3']) page.prompt(text);
+  await waitUntil(() => claude.prompts.length === 4, 'the prompts');
+  assert.deepEqual(claude.prompts.map(prompt => prompt.message.content[0].text), ['Start', '1', '2', '3']);
 });
 
 test('does not start when Claude does not say which sessions are open', async t => {
@@ -469,6 +526,20 @@ test('keeps the folders that a session was started with', async t => {
   page.prompt('Hi');
   const { options } = await restarted.claude.waitForProcess(1);
   assert.deepEqual([options.resume, options.additionalDirectories], [id, [extra]]);
+});
+
+test('prompts that still wait when the session is closed are given back', async t => {
+  const { claude, page } = await openSession(t);
+  const read = page.prompt('Long work');
+  await waitUntil(() => claude.prompts.length === 2, 'the first prompt');
+  const waiting = [page.prompt('Second'), page.prompt('Third')];
+  await page.next('state', state => state.queued === 2);
+  page.send({ type: 'close' });
+  await page.nextState('idle');
+  const errors = page.received.filter(event => event.type === 'error');
+  assert.deepEqual(errors.map(event => event.clientId), waiting);
+  assert.match(errors[0].message, /before it read your prompt/);
+  assert.ok(!waiting.includes(read));
 });
 
 test('when Claude ends unexpectedly, prompts that it never read can be sent again', async t => {
