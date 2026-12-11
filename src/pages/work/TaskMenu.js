@@ -3,6 +3,7 @@ import ChangeStateDialog from './ChangeStateDialog';
 import MoveTaskDialog from './MoveTaskDialog';
 import PriorityDialog from './PriorityDialog';
 import SmallMenu from './SmallMenu';
+import SplitDialog from './SplitDialog';
 import { canChangeTask, useWork } from './WorkActions';
 
 const STATE_LABELS = {
@@ -25,6 +26,10 @@ const TaskMenu = ({ task }) => {
     }));
   if (task.desktop) {
     actions.push({ label: 'Move to another desktop', run: () => openDialog(MoveTaskDialog, { task }) });
+  }
+  // Only the Desktop page knows the subtasks. A task that has some shows them with an own button.
+  if (task.split === null) {
+    actions.push({ label: 'Split into subtasks', run: () => openDialog(SplitDialog, { task }) });
   }
   actions.push({ label: 'Change the priority', run: () => openDialog(PriorityDialog, { task }) });
 

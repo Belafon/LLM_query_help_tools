@@ -117,26 +117,17 @@ const Subtask = ({ subtask, number, taskKey, sessionProps }) => {
   );
 };
 
+/** Only for a split task. "Change this task" has the action that splits one. */
 const Subtasks = ({ task, sessionProps }) => {
   const { openDialog } = useWork();
-  const { key, split, notSplitReason } = task;
+  const { key, split } = task;
   // An older backend does not send the saved links, and then saving the subtasks would delete them.
-  const canSplit = canChangeTask(task) && (split?.subtasks || []).every(subtask => subtask.savedBranches);
+  const canSplit = canChangeTask(task) && split.subtasks.every(subtask => subtask.savedBranches);
   const editButton = canSplit && (
     <button type="button" className="work-link" onClick={() => openDialog(SplitDialog, { task })}>
-      {split ? 'Change the subtasks' : 'Split into subtasks'}
+      Change the subtasks
     </button>
   );
-
-  if (!split) {
-    return (
-      <Section title="Subtasks" action={editButton}>
-        <p className="desk-note">
-          {notSplitReason ? `Not split. ${notSplitReason}` : 'This task is not split into subtasks.'}
-        </p>
-      </Section>
-    );
-  }
   return (
     <Section title={`Subtasks (${split.subtasks.length})`} action={editButton}>
       {split.reason && <p className="desk-note">Why it is split: {split.reason}</p>}
@@ -200,7 +191,7 @@ const TaskDetail = ({ task, now, chat }) => {
 
       <div className="desk-columns">
         <div data-part="task">
-          <Subtasks task={task} sessionProps={sessionProps} />
+          {split && <Subtasks task={task} sessionProps={sessionProps} />}
           {(!split || repoRows.length > 0) && (
             <Section title={split ? 'Repos outside the subtasks' : 'Repos'}>
               {repoRows.length > 0
