@@ -1,0 +1,355 @@
+// Pure functions: they turn raw DevOps answers, priorities and folder names into the page's answer.
+const { GROUP_NAMES, groupOfState, joinItems, keyOf } = require('./taskKeys');
+
+const EFFORT_ORDER = ['XS', 'XS-S', 'S', 'S-M', 'M', 'L', 'L-XL', 'XL'];
+const APPROVED_VOTE = 5;
+const NO_TURN = { who: 'none', text: '' };
+const NO_PULL_REQUEST_YET = { who: 'none', text: 'Has branches, but no PR yet' };
+const TITLE_MARKS = /^\s*(?:\[[^\]]+\]\s*)+/;
+
+// ---------- numbers in names ----------
+
+// 4351 must not match 14351 or the version 2.4351
+function containsNumber(text, number) {
+  // The page is built for every request, and the first check is much faster than a regular expression
+  return text.includes(number) && new RegExp(`(?<!\\d|\\d\\.)${number}(?!\\d|\\.\\d)`).test(text);
+}
+
+function findTaskNumbers(text) {
+  return [...new Set((text.match(/(?<!\d|\d\.)\d{4}(?!\d|\.\d)/g) || []).map(Number))];
+}
+
+// ---------- work items ----------
+
+function relatedIds(item, relationName) {
+  return (item.relations || [])
+    .filter(relation => relation.rel === `System.LinkTypes.Hierarchy-${relationName}`)
+    .map(relation => Number(relation.url.split('/').pop()));
+}
+
+const childIds = item => relatedIds(item, 'Forward');
+const parentId = item => relatedIds(item, 'Reverse')[0] || null;
+
+function linkedPullRequests(item) {
+  return (item.relations || [])
+    .filter(relation => relation.rel === 'ArtifactLink')
+    .map(relation => relation.url.replace(/%2f/gi, '/').match(/^vstfs:\/\/\/Git\/PullRequestId\/[^/]+\/([^/]+)\/(\d+)$/i))
+    .filter(Boolean)
+    .map(match => ({ repoId: match[1].toLowerCase(), id: Number(match[2]) }));
+}
+
+function workItemUrl(devopsUrl, item) {
+  return `${devopsUrl}/${encodeURIComponent(item.fields['System.TeamProject'])}/_workitems/edit/${item.id}`;
+}
+
+function titleWithoutMarks(title) {
+  return title.replace(TITLE_MARKS, '').trim() || title;
+}
+
+function reposFromTitle(title, repos) {
+  const marks = ((title.match(TITLE_MARKS) || [''])[0].match(/[^[\]]+/g) || []).map(mark => mark.trim().toUpperCase());
+  return repos.filter(repo => repo.titleMark && marks.includes(repo.titleMark.toUpperCase())).map(repo => repo.name);
+}
+
+// ---------- repos ----------
+
+function inConfigOrder(names, repos) {
+  return repos.map(repo => repo.name).filter(name => names.includes(name));
+}
+
+const onlyOne = names => (names.length === 1 ? names[0] : null);
+
+function repoNameById(repoId, repos) {
+  const repo = repos.find(candidate => candidate.id.toLowerCase() === repoId.toLowerCase());
+  return repo ? repo.name : null;
+}
+
+function repoNameByRemoteUrl(remoteUrl, repos) {
+  const repositoryName = (remoteUrl || '').split('/').pop().toLowerCase();
+  const repo = repos.find(candidate => encodeURIComponent(candidate.repository).toLowerCase() === repositoryName);
+  return repo ? repo.name : null;
+}
+
+function reposOfBranches(number, branches, repos) {
+  return branches.filter(branch => containsNumber(branch.name, number)).map(branch => repoNameById(branch.repoId, repos));
+}
+
+// ---------- whose turn it is ----------
+
+function countCommentsToAnswer(threads, userId) {
+  return threads.filter(thread => {
+    if (thread.isDeleted || !['active', 'pending'].includes(thread.status)) return false;
+    const written = thread.comments.filter(comment => comment.commentType !== 'system' && !comment.isDeleted);
+    return written.length > 0 && written[written.length - 1].author.id !== userId;
+  }).length;
+}
+
+function firstNamesOfMissingReviewers(reviewers, userId) {
+  const people = reviewers.filter(reviewer => !reviewer.isContainer && reviewer.id !== userId);
+  const required = people.filter(reviewer => reviewer.isRequired);
+  return (required.length ? required : people)
+    .filter(reviewer => reviewer.vote < APPROVED_VOTE)
+    .map(reviewer => reviewer.displayName.trim().split(/\s+/)[0]);
+}
+
+// The order of the checks is the order in which the user has to solve them
+function pullRequestNeed(pullRequest, userId) {
+  if (pullRequest.isDraft) return { who: 'you', kind: 'publish' };
+  if (pullRequest.mergeStatus === 'conflicts') return { who: 'you', kind: 'conflicts' };
+  const comments = countCommentsToAnswer(pullRequest.threads || [], userId);
+  if (comments) return { who: 'you', kind: 'answer', comments };
+  const names = firstNamesOfMissingReviewers(pullRequest.reviewers || [], userId);
+  if (names.length) return { who: 'other', kind: 'review', names };
+  return pullRequest.autoCompleteSetBy ? { who: 'none' } : { who: 'you', kind: 'merge' };
+}
+
+function describeNeed(need, pullRequestCount = 1) {
+  const several = pullRequestCount > 1;
+  switch (need.kind) {
+    case 'publish': return several ? `Needs you: publish ${pullRequestCount} PRs` : 'Needs you: publish the PR';
+    case 'conflicts': return `Needs you: solve the merge conflicts${several ? ` in ${pullRequestCount} PRs` : ''}`;
+    case 'answer': return `Needs you: answer ${need.comments} comment${need.comments === 1 ? '' : 's'}${several ? ` in ${pullRequestCount} PRs` : ''}`;
+    case 'review': return `Waits for ${need.names.join(', ')}`;
+    case 'merge': return several ? `Needs you: merge ${pullRequestCount} PRs` : 'Needs you: merge the PR';
+    default: return '';
+  }
+}
+
+function pullRequestTurn(pullRequest, userId) {
+  const need = pullRequestNeed(pullRequest, userId);
+  return { who: need.who, text: describeNeed(need) };
+}
+
+function taskTurn(pullRequests, userId) {
+  const needs = pullRequests.map(pullRequest => pullRequestNeed(pullRequest, userId));
+  const firstMine = needs.find(need => need.who === 'you');
+  if (firstMine) {
+    const same = needs.filter(need => need.kind === firstMine.kind);
+    const comments = same.reduce((sum, need) => sum + (need.comments || 0), 0);
+    return { who: 'you', text: describeNeed({ ...firstMine, comments }, same.length) };
+  }
+  const firstOther = needs.find(need => need.who === 'other');
+  return firstOther ? { who: 'other', text: describeNeed(firstOther) } : NO_TURN;
+}
+
+// ---------- pull requests ----------
+
+function toPullRequestView(pullRequest, { devopsUrl, repos, userId }) {
+  const { repository } = pullRequest;
+  return {
+    id: pullRequest.pullRequestId,
+    url: `${devopsUrl}/${encodeURIComponent(repository.project.name)}/_git/${encodeURIComponent(repository.name)}/pullrequest/${pullRequest.pullRequestId}`,
+    repo: repoNameById(repository.id, repos) || repository.name,
+    title: pullRequest.title,
+    branch: pullRequest.sourceRefName.replace('refs/heads/', ''),
+    isDraft: Boolean(pullRequest.isDraft),
+    autoComplete: Boolean(pullRequest.autoCompleteSetBy),
+    turn: pullRequestTurn(pullRequest, userId)
+  };
+}
+
+function taskIdsOfPullRequest(pullRequest, items) {
+  const linked = items.filter(item => linkedPullRequests(item).some(link => link.id === pullRequest.pullRequestId));
+  const found = linked.length ? linked : items.filter(item => containsNumber(pullRequest.sourceRefName, item.id));
+  return found.map(item => item.id);
+}
+
+// ---------- priorities ----------
+
+// The file is written by a ranking session, so a wrong value must not reach the page
+const text = value => (typeof value === 'string' ? value.trim() : '');
+
+function readTogetherTitle(priorities, key) {
+  return text(((priorities && priorities.togetherTitles) || {})[key]);
+}
+
+const toPriority = value => (value >= 1 && value <= 10 ? Number(value) : null);
+
+function readRanking(priorities, id) {
+  const entry = (priorities && priorities.tasks && priorities.tasks[id]) || {};
+  return {
+    priority: toPriority(entry.priority),
+    effort: text(entry.effort),
+    title: text(entry.title),
+    brief: text(entry.brief),
+    reason: text(entry.reason),
+    repos: Array.isArray(entry.repos) ? entry.repos : [],
+    isSetByHand: entry.isSetByHand === true,
+    rankedPriority: toPriority(entry.isSetByHand === true ? entry.rankedPriority : entry.priority)
+  };
+}
+
+function effortRank(effort) {
+  return EFFORT_ORDER.includes(effort) ? EFFORT_ORDER.indexOf(effort) : EFFORT_ORDER.length;
+}
+
+const highest = (rankings, name) => rankings.reduce((best, ranking) => ((ranking[name] || 0) > (best[name] || 0) ? ranking : best));
+
+function largestEffort(efforts) {
+  return efforts.filter(Boolean).sort((a, b) => effortRank(b) - effortRank(a))[0] || null;
+}
+
+function compareTasks(a, b) {
+  return (b.priority || 0) - (a.priority || 0) || effortRank(a.effort) - effortRank(b.effort) || a.items[0].id - b.items[0].id;
+}
+
+// ---------- tasks ----------
+
+function reposOfTask(items, rankings, pullRequests, { branches, repos, stateGroups }) {
+  // The links also contain merged PRs, whose branches are usually deleted already
+  const started = [
+    ...pullRequests.map(pullRequest => repoNameById(pullRequest.repository.id, repos)),
+    ...items.flatMap(linkedPullRequests).map(link => repoNameById(link.repoId, repos)),
+    ...items.flatMap(item => reposOfBranches(item.id, branches, repos))
+  ];
+  const expected = rankings.flatMap(ranking => ranking.repos);
+  // A parked branch of a task that has not started shows only a part of the repos it will need
+  const isWaitingToStart = !pullRequests.length && groupOfState(items[0].fields['System.State'], stateGroups) === 'notStarted';
+  const sources = [
+    isWaitingToStart ? [...started, ...expected] : started,
+    expected,
+    items.flatMap(item => reposFromTitle(item.fields['System.Title'], repos))
+  ];
+  return sources.map(names => inConfigOrder(names, repos)).find(names => names.length) || [];
+}
+
+function hasBranchesButNoPullRequest(items, pullRequests, { branches, repos, stateGroups }) {
+  return groupOfState(items[0].fields['System.State'], stateGroups) === 'active'
+    && !pullRequests.length
+    && !items.some(item => linkedPullRequests(item).length)
+    && items.some(item => reposOfBranches(item.id, branches, repos).length);
+}
+
+function toTask(items, pullRequests, context) {
+  const { priorities, parentById, devopsUrl, userId } = context;
+  const rankings = items.map(item => readRanking(priorities, item.id));
+  // A priority set by hand wins over a higher ranked one. The reason explains the score, so both come from the same item.
+  const byHand = rankings.filter(ranking => ranking.isSetByHand);
+  const leading = highest(byHand.length ? byHand : rankings, 'priority');
+  const key = keyOf(items.map(item => item.id));
+  const itemViews = items.map((item, index) => ({
+    id: item.id,
+    rev: item.rev,
+    url: workItemUrl(devopsUrl, item),
+    state: item.fields['System.State'],
+    devopsTitle: item.fields['System.Title'],
+    title: rankings[index].title || titleWithoutMarks(item.fields['System.Title']),
+    brief: rankings[index].brief
+  }));
+  const isJoined = items.length > 1;
+  const parent = items.map(item => parentById.get(parentId(item))).find(Boolean);
+  const taskRepos = reposOfTask(items, rankings, pullRequests, context);
+
+  return {
+    key,
+    state: itemViews[0].state,
+    items: itemViews,
+    title: (isJoined && readTogetherTitle(priorities, key)) || itemViews[0].title,
+    brief: isJoined ? '' : itemViews[0].brief,
+    reason: leading.reason,
+    priority: leading.priority,
+    effort: largestEffort(rankings.map(ranking => ranking.effort)),
+    isPrioritySetByHand: leading.isSetByHand,
+    rankedPriority: highest(rankings, 'rankedPriority').rankedPriority,
+    repos: taskRepos,
+    onlyRepo: onlyOne(taskRepos),
+    parent: parent ? { id: parent.id, title: parent.fields['System.Title'], url: workItemUrl(devopsUrl, parent) } : null,
+    turn: hasBranchesButNoPullRequest(items, pullRequests, context) ? NO_PULL_REQUEST_YET : taskTurn(pullRequests, userId),
+    pullRequests: pullRequests.map(pullRequest => toPullRequestView(pullRequest, context))
+  };
+}
+
+// ---------- finished tasks with files on disk ----------
+
+// The branch tells what a copy is used for now. The folder name may come from an older task.
+function taskNumbersOfEntry(entry) {
+  const fromBranch = entry.isRepoCopy && entry.branch ? findTaskNumbers(entry.branch) : [];
+  return fromBranch.length ? fromBranch : findTaskNumbers(entry.name);
+}
+
+function findLeftovers({ diskEntries, openIds, otherItems, userId, finishedStates, devopsUrl, repos, branches, priorities }) {
+  const finishedById = new Map(otherItems
+    .filter(item => finishedStates.includes(item.fields['System.State'])
+      && (item.fields['System.AssignedTo'] || {}).id === userId)
+    .map(item => [item.id, item]));
+
+  const entriesById = new Map();
+  for (const entry of diskEntries) {
+    // Other numbers in a name can be PR numbers or dates, so the first one that is the user's task counts
+    const id = taskNumbersOfEntry(entry).find(number => openIds.has(number) || finishedById.has(number));
+    if (!id || openIds.has(id)) continue;
+    entriesById.set(id, [...(entriesById.get(id) || []), entry]);
+  }
+
+  return [...entriesById].sort(([a], [b]) => b - a).map(([id, entries]) => {
+    const item = finishedById.get(id);
+    const title = item.fields['System.Title'];
+    const copies = entries.filter(entry => entry.isRepoCopy);
+    const worked = inConfigOrder([
+      ...reposOfBranches(id, branches, repos),
+      ...copies.filter(copy => copy.branch && containsNumber(copy.branch, id)).map(copy => repoNameByRemoteUrl(copy.remoteUrl, repos))
+    ], repos);
+    return {
+      id,
+      url: workItemUrl(devopsUrl, item),
+      title: readRanking(priorities, id).title || titleWithoutMarks(title),
+      onlyRepo: onlyOne(worked.length ? worked : reposFromTitle(title, repos)),
+      repoCopies: copies.length,
+      otherFiles: entries.length - copies.length
+    };
+  });
+}
+
+// ---------- which other work items are needed ----------
+
+function idsToLookUp(openItems, diskEntries) {
+  const openIds = new Set(openItems.map(item => item.id));
+  const ids = [
+    ...openItems.flatMap(item => [parentId(item), ...childIds(item)]),
+    ...diskEntries.flatMap(taskNumbersOfEntry)
+  ];
+  return [...new Set(ids)].filter(id => id && !openIds.has(id));
+}
+
+// ---------- the whole answer ----------
+
+function buildTaskOverview({ config, userId, openItems, otherItems, pullRequests, branches, priorities, diskEntries }) {
+  const { finishedStates } = config.devops;
+  const { repos, stateGroups } = config;
+  const devopsUrl = config.devops.url;
+  const openIds = new Set(openItems.map(item => item.id));
+  const isOpen = item => !finishedStates.includes(item.fields['System.State']);
+  const openOtherIds = new Set(otherItems.filter(isOpen).map(item => item.id));
+  const hasOpenChild = item => childIds(item).some(id => openIds.has(id) || openOtherIds.has(id));
+
+  const taskItems = openItems.filter(item => !hasOpenChild(item));
+  const parentById = new Map([...openItems, ...otherItems].map(item => [item.id, item]));
+  const taskIdsByPullRequest = new Map(pullRequests.map(pullRequest => [pullRequest, taskIdsOfPullRequest(pullRequest, taskItems)]));
+  const context = { devopsUrl, userId, repos, stateGroups, branches, priorities, parentById };
+
+  const groups = Object.fromEntries(GROUP_NAMES.map(name => [name, []]));
+  for (const items of joinItems(taskItems, priorities && priorities.doneTogether, item => groupOfState(item.fields['System.State'], stateGroups))) {
+    const ownPullRequests = pullRequests.filter(pullRequest =>
+      items.some(item => taskIdsByPullRequest.get(pullRequest).includes(item.id)));
+    groups[groupOfState(items[0].fields['System.State'], stateGroups)].push(toTask(items, ownPullRequests, context));
+  }
+  GROUP_NAMES.forEach(name => groups[name].sort(compareTasks));
+
+  return {
+    openTaskCount: openItems.length,
+    // Parked tasks have no priority on purpose
+    withoutPriorityCount: [...groups.active, ...groups.notStarted, ...groups.waiting].filter(task => task.priority === null).length,
+    groups: {
+      ...groups,
+      finishedWithFiles: findLeftovers({ diskEntries, openIds, otherItems, userId, finishedStates, devopsUrl, repos, branches, priorities }),
+      prsWithoutTask: pullRequests
+        .filter(pullRequest => taskIdsByPullRequest.get(pullRequest).length === 0)
+        .map(pullRequest => toPullRequestView(pullRequest, context))
+    }
+  };
+}
+
+module.exports = {
+  EFFORT_ORDER, buildTaskOverview, idsToLookUp, containsNumber, findTaskNumbers, pullRequestTurn, taskTurn,
+  linkedPullRequests, repoNameById, repoNameByRemoteUrl
+};

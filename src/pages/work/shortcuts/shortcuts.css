@@ -1,0 +1,102 @@
+/* Uses the colours of WorkPage.css. */
+.work-page kbd {
+  padding: 0 5px;
+  border: 1px solid var(--work-line);
+  border-radius: 4px;
+  background: #0d1117;
+  color: var(--work-text);
+  font-family: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* ---------- The line at the bottom ---------- */
+
+/* Keeps the line at the bottom of the window when the page is short */
+.work-page {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+
+.work-page > .work-content {
+  flex: 1 0 auto;
+}
+
+.work-page-end {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  flex: none;
+}
+
+.shortcut-hints {
+  display: flex;
+  align-items: baseline;
+  gap: 4px 20px;
+  padding: 5px 16px;
+  border-top: 1px solid var(--work-line);
+  background: var(--work-panel);
+  color: var(--work-muted);
+  font-size: 12.5px;
+}
+
+.shortcut-hints ul {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.work-page .shortcut-hints .work-link {
+  flex: none;
+  color: var(--work-muted);
+}
+
+/* The bars at the top and at the bottom must not cover what gets the focus */
+.work-page > .work-content :is(a, button),
+.work-dialog :is(button, input, select, textarea) {
+  scroll-margin-block: 70px;
+}
+
+/* ---------- The list of all shortcuts ---------- */
+
+.shortcut-list {
+  display: grid;
+  gap: 18px;
+}
+
+.work-page .shortcut-list:focus {
+  outline: none;
+}
+
+.work-page .shortcut-list h3 {
+  margin-bottom: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--work-strong);
+}
+
+.shortcut-list dl {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+}
+
+.shortcut-list dl > div {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 12px;
+}
+
+.shortcut-list dd {
+  margin: 0;
+}
+
+/* The text below a subtask reaches into its button, so the frame of the focus stays inside */
+.work-page .desk-subtask-head:focus-visible {
+  outline-offset: -6px;
+}

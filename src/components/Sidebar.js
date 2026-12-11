@@ -51,6 +51,7 @@ const Sidebar = ({ pages }) => {
       'Workspaces': '📁',
       'Path Manager': '🔗',
       'Secret Manager': '🔐',
+      'My work': '✅',
       'Settings': '⚙️',
       // Add more icons as you add more pages
     };
@@ -79,7 +80,7 @@ const Sidebar = ({ pages }) => {
       </div>
       <nav className="sidebar-nav">
         <ul className="page-list">
-          {pages.map((page) => (
+          {pages.filter((page) => !page.isHiddenInSidebar).map((page) => (
             <li key={page.path} className="page-item">
               <Link
                 to={page.path}

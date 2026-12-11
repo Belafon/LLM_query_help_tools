@@ -4,7 +4,7 @@
 SetWorkingDir(A_ScriptDir)
 
 ; Configuration
-BackendUrl := "http://localhost:3456"
+BackendUrl := "http://127.0.0.1:3456"
 LauncherWidth := 720
 
 ; Global Variables

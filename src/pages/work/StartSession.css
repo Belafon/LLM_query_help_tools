@@ -1,0 +1,86 @@
+/* The form that starts a new session. The frame, the header and the end come from chat/SessionChat.css. */
+.start-fields {
+  display: grid;
+  flex: 1;
+  gap: 18px;
+  align-content: start;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px var(--chat-side) 20px;
+}
+
+.start-fields fieldset {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.start-fields legend,
+.start-fields .work-assign label {
+  padding: 0;
+  font-weight: 600;
+  color: var(--work-strong);
+}
+
+.start-fields legend {
+  margin-bottom: 8px;
+}
+
+.start-fields .work-assign {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.start-choices .work-small {
+  display: block;
+}
+
+.start-fields .work-field textarea {
+  line-height: 1.5;
+}
+
+.start-folder {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+}
+
+.start-end,
+.start-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.start-end > .chat-main-button {
+  margin-left: auto;
+}
+
+.start-settings .work-assign {
+  display: flex;
+  gap: 8px;
+}
+
+.start-settings .work-assign select {
+  width: auto;
+}
+
+/* ---------- The list of skills ---------- */
+
+.start-skills {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start-skills li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 130px) auto;
+  gap: 2px 14px;
+  align-items: baseline;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--work-line-soft);
+}

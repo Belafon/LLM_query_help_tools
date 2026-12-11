@@ -1,0 +1,34 @@
+import React from 'react';
+import ChangeStateDialog from './ChangeStateDialog';
+import MoveTaskDialog from './MoveTaskDialog';
+import PriorityDialog from './PriorityDialog';
+import SmallMenu from './SmallMenu';
+import { canChangeTask, useWork } from './WorkActions';
+
+const STATE_LABELS = {
+  Active: 'Set to Active in DevOps',
+  Waiting: 'Set to Waiting in DevOps',
+  Resolved: 'Set to Resolved in DevOps',
+  New: 'Set back to New in DevOps',
+};
+
+/** The rare actions for one task. Each one opens a dialog, so a wrong click changes nothing. */
+const TaskMenu = ({ task }) => {
+  const { openDialog } = useWork();
+  if (!canChangeTask(task)) return null;
+
+  const actions = Object.entries(STATE_LABELS)
+    .filter(([state]) => task.items.some(item => item.state !== state))
+    .map(([state, label]) => ({
+      label,
+      run: () => openDialog(ChangeStateDialog, { shownTask: task, state }),
+    }));
+  if (task.desktop) {
+    actions.push({ label: 'Move to another desktop', run: () => openDialog(MoveTaskDialog, { task }) });
+  }
+  actions.push({ label: 'Change the priority', run: () => openDialog(PriorityDialog, { task }) });
+
+  return <SmallMenu label="Change this task" actions={actions} />;
+};
+
+export default TaskMenu;

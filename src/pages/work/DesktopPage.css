@@ -1,0 +1,555 @@
+/* Uses the colours and small parts of WorkPage.css. Left: the tasks of the desktop, right of it: the selected task. */
+.desk-page {
+  container: desk-page / inline-size;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.desk-page > .work-problem {
+  flex: none;
+  margin: 12px 16px;
+}
+
+.desk-message {
+  padding: 22px 24px;
+  color: var(--work-muted);
+}
+
+.desk-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.desk-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* ---------- Left: tasks of the desktop ---------- */
+
+.desk-side {
+  flex: none;
+  width: clamp(220px, 18cqi, 340px);
+  overflow-y: auto;
+  border-right: 1px solid var(--work-line);
+  background: var(--work-panel);
+}
+
+.desk-side h2,
+.desk-empty h2 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--work-muted);
+}
+
+.desk-side nav h2 {
+  padding: 14px 16px 6px;
+}
+
+.work-page .desk-pick {
+  display: block;
+  padding: 9px 13px;
+  border-left: 3px solid transparent;
+  color: inherit;
+}
+
+.work-page .desk-pick:hover {
+  background: var(--work-raise);
+  text-decoration: none;
+}
+
+.work-page .desk-pick[aria-current='true'] {
+  border-left-color: var(--work-accent);
+  background: #1f2a38;
+}
+
+.work-page .desk-pick:focus-visible {
+  outline-offset: -2px;
+}
+
+.desk-pick-title {
+  display: block;
+  margin: 1px 0 3px;
+  line-height: 1.35;
+  color: var(--work-strong);
+}
+
+.desk-next {
+  display: grid;
+  gap: 4px;
+}
+
+.desk-side .desk-next {
+  margin: 12px 16px 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--work-line);
+}
+
+.desk-next > .work-button {
+  justify-self: start;
+  margin-top: 4px;
+}
+
+.desk-next-title {
+  line-height: 1.35;
+  color: var(--work-strong);
+}
+
+/* ---------- The selected task ---------- */
+
+.desk-detail {
+  container-type: inline-size;
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 20px 24px 60px;
+}
+
+.desk-detail-content {
+  max-width: 900px;
+}
+
+.desk-detail h1 {
+  font-size: 21px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--work-strong);
+  text-wrap: balance;
+}
+
+.desk-task {
+  max-width: 900px;
+}
+
+.desk-task p,
+.desk-task dd {
+  max-width: 70ch;
+}
+
+.desk-task p {
+  margin-top: 8px;
+}
+
+.desk-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 18px;
+  margin-bottom: 8px;
+}
+
+.desk-elsewhere {
+  max-width: 900px;
+  padding: 9px 14px;
+  border-left: 4px solid var(--work-accent);
+  border-radius: 4px;
+  background: var(--work-raise);
+}
+
+.work-page .desk-elsewhere {
+  margin-bottom: 18px;
+}
+
+.desk-section {
+  margin-top: 26px;
+}
+
+.desk-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--work-line);
+}
+
+.desk-section-head > .work-link {
+  font-size: 13px;
+}
+
+.desk-section h2 {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--work-strong);
+}
+
+.work-page .desk-note {
+  max-width: 70ch;
+  padding-top: 9px;
+  color: var(--work-muted);
+}
+
+/* ---------- Status and its history ---------- */
+
+.desk-status {
+  display: grid;
+  gap: 10px;
+  max-width: 900px;
+  margin-top: 20px;
+  padding: 14px 16px 12px;
+  border: 1px solid var(--work-line);
+  border-radius: 6px;
+  background: var(--work-panel);
+}
+
+.desk-status-none {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 18px;
+  padding: 10px 16px;
+}
+
+.desk-status-none > .desk-history {
+  grid-column: 1 / -1;
+}
+
+.desk-status dl {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.desk-status dt {
+  color: var(--work-muted);
+}
+
+.desk-status dd {
+  max-width: 80ch;
+  margin: 0;
+}
+
+.desk-status .desk-status-now {
+  font-weight: 600;
+  color: var(--work-strong);
+}
+
+.desk-status > .work-turn {
+  font-size: inherit;
+}
+
+.desk-status .desk-status-old {
+  color: var(--work-cold);
+}
+
+.desk-status-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 18px;
+  font-size: 12.5px;
+}
+
+.desk-status-actions {
+  display: flex;
+  gap: 18px;
+  margin-left: auto;
+}
+
+.desk-status-small {
+  margin-top: 0;
+  padding: 10px 14px;
+  font-size: 13px;
+}
+
+.desk-history {
+  padding-top: 10px;
+  border-top: 1px solid var(--work-line);
+  font-size: 13px;
+}
+
+.desk-history li + li {
+  margin-top: 12px;
+}
+
+.desk-history dl {
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 1px 12px;
+}
+
+/* ---------- Subtasks ---------- */
+
+.desk-subtask {
+  border-bottom: 1px solid var(--work-line);
+}
+
+.work-page .desk-subtask h3 {
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.work-page .desk-subtask-head {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+  gap: 4px 10px;
+  align-items: baseline;
+  width: 100%;
+  padding: 10px 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+
+.desk-subtask-title {
+  color: var(--work-strong);
+}
+
+.desk-subtask-head:hover .desk-subtask-title {
+  text-decoration: underline;
+}
+
+.work-page .desk-subtask-brief {
+  max-width: 70ch;
+  margin: -8px 0 10px 26px;
+}
+
+.desk-subtask-content {
+  padding: 0 0 14px 26px;
+}
+
+.desk-subtask-content h4 {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--work-muted);
+}
+
+.desk-subtask-content .desk-list > :last-child {
+  border-bottom: 0;
+}
+
+/* ---------- Repos ---------- */
+
+.desk-repo {
+  display: grid;
+  grid-template-columns: 74px minmax(0, 1fr) minmax(0, auto);
+  gap: 4px 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--work-line-soft);
+}
+
+.desk-branch {
+  font-family: Consolas, Monaco, 'Courier New', monospace;
+  font-size: 12.5px;
+}
+
+.desk-unsaved {
+  color: var(--work-strong);
+}
+
+.desk-repo-end {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  max-width: 220px;
+}
+
+/* ---------- Sessions ---------- */
+
+.desk-session {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--work-line-soft);
+}
+
+.desk-session-title {
+  color: var(--work-strong);
+}
+
+.desk-labels,
+.desk-session-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 18px;
+}
+
+.desk-session-end {
+  font-size: 12.5px;
+}
+
+.work-page .desk-unlink {
+  margin-left: auto;
+  color: var(--work-muted);
+}
+
+.work-page .desk-unlink:hover {
+  color: var(--work-text);
+}
+
+.desk-last-answer {
+  margin-top: 8px;
+  padding: 10px 14px;
+  border-radius: 4px;
+  background: var(--work-panel);
+}
+
+.desk-last-answer p {
+  max-width: 70ch;
+}
+
+.desk-answer-text {
+  white-space: pre-wrap;
+}
+
+.work-page .desk-answer-text + p {
+  margin-top: 8px;
+}
+
+.desk-session[aria-current='true'] {
+  margin: 0 -10px 0 -13px;
+  padding-right: 10px;
+  padding-left: 10px;
+  border-left: 3px solid var(--work-accent);
+  background: #1f2a38;
+}
+
+/* ---------- Right: the chat, or the form for a new session ---------- */
+
+.desk-chat {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 45%;
+  min-height: 0;
+  border-left: 1px solid var(--work-line);
+}
+
+.work-page .desk-chat:focus-visible {
+  outline-offset: -2px;
+}
+
+.desk-chat > .chat {
+  flex: 1;
+}
+
+.desk-chat-back {
+  display: none;
+  flex: none;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--work-line);
+}
+
+/* ---------- The window that shows only the chat ---------- */
+
+.desk-chat-window {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.desk-chat-window > .desk-chat {
+  display: flex;
+  flex: 1;
+  width: auto;
+  border-left: 0;
+}
+
+.desk-chat-window .desk-chat-back {
+  display: none;
+}
+
+.desk-chat-task {
+  flex: none;
+  padding: 8px 24px;
+  border-bottom: 1px solid var(--work-line);
+  color: var(--work-strong);
+}
+
+/* ---------- Desktop without an active task ---------- */
+
+.desk-empty {
+  display: grid;
+  gap: 18px;
+  max-width: 60ch;
+}
+
+/* ---------- Page width ---------- */
+
+@container desk-page (width >= 1100px) {
+  /* The form for the first session is open already */
+  .work-page .desk-body-offer .desk-new-session {
+    display: none;
+  }
+}
+
+/* Too narrow for three columns: the chat stands in the place of the task, but a form that nobody asked for does not. */
+@container desk-page (width < 1100px) {
+  .desk-chat {
+    flex: 1;
+    width: auto;
+    min-width: 0;
+  }
+
+  .desk-chat-offer,
+  .desk-body-chat > .desk-detail {
+    display: none;
+  }
+
+  .desk-chat-back {
+    display: block;
+  }
+}
+
+@container desk-page (max-width: 700px) {
+  .desk-body-chat > .desk-side {
+    display: none;
+  }
+}
+
+@container (min-width: 1100px) {
+  .desk-detail-content {
+    max-width: 1800px;
+  }
+
+  .desk-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 40px;
+    align-items: start;
+  }
+}
+
+@container (max-width: 700px) {
+  .desk-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .desk-side {
+    width: auto;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--work-line);
+  }
+
+  .desk-detail {
+    flex: none;
+    overflow: visible;
+    padding: 18px 16px;
+  }
+}
+
+@container (max-width: 480px) {
+  .desk-repo {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .work-page .desk-subtask-head {
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+
+  .desk-subtask-head > .work-turn {
+    grid-column: 2;
+  }
+
+  .work-page .desk-subtask-brief {
+    margin-top: 0;
+  }
+
+  .desk-repo-end {
+    align-items: flex-start;
+  }
+}

@@ -1,0 +1,123 @@
+/* Uses the colours and small parts of WorkPage.css and WorkDialog.css. */
+.work-dialog:has(.cleanup) {
+  width: min(860px, calc(100vw - 32px));
+}
+
+.cleanup {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.work-page .cleanup:focus-visible {
+  outline: none;
+}
+
+/* Holds only a text for screen readers here, so it must not look like an empty line. */
+.cleanup > [role='status']:has(> .work-sr-only:only-child) {
+  position: absolute;
+}
+
+.cleanup h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--work-strong);
+}
+
+.cleanup-items {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cleanup-items > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 14px;
+  align-items: baseline;
+  padding: 10px 0;
+  border-top: 1px solid var(--work-line);
+}
+
+.cleanup-tick,
+.cleanup-confirm {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.cleanup input {
+  flex: none;
+  /* The buttons at the bottom of the dialog cover the last lines. */
+  scroll-margin-block: 20px 90px;
+}
+
+.cleanup-name strong {
+  font-weight: 600;
+  color: var(--work-strong);
+}
+
+.cleanup-name .work-branch {
+  display: block;
+}
+
+.cleanup-facts,
+.cleanup-confirm,
+.cleanup-result {
+  grid-column: 1 / -1;
+}
+
+.cleanup-facts,
+.cleanup-confirm {
+  margin-left: 30px;
+}
+
+.cleanup-findings {
+  margin: 0;
+  padding-left: 18px;
+  list-style: disc;
+}
+
+.cleanup-findings li::marker {
+  color: var(--work-you);
+}
+
+.cleanup-confirm {
+  justify-self: start;
+  margin-top: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--work-you);
+  border-radius: 4px;
+  color: var(--work-strong);
+}
+
+.cleanup-safe {
+  color: var(--work-go);
+}
+
+.cleanup-blocked {
+  color: var(--work-you);
+}
+
+.cleanup-current {
+  color: var(--work-accent);
+}
+
+.cleanup-end {
+  font-weight: 600;
+  color: var(--work-strong);
+}
+
+/* ---------- The button in a row of My work ---------- */
+
+.work-row > .work-clean-up {
+  justify-self: end;
+}
+
+@container (max-width: 860px) {
+  .work-row > .work-clean-up {
+    grid-row: 1;
+    grid-column: 3;
+  }
+}

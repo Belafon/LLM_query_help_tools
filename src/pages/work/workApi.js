@@ -1,0 +1,213 @@
+import { BACKEND_URL } from '../../config/backend';
+import { countOf } from './workTexts';
+
+const START_COMMAND = 'Start it in the project folder with "npm run backend".';
+const CHANGE_TIMEOUT_MS = 60 * 1000;
+// A repo copy can have several 100,000 files.
+const DELETE_TIMEOUT_MS = 10 * 60 * 1000;
+// The backend stops the windows script after 105 seconds.
+const WINDOWS_TIMEOUT_MS = 2 * 60 * 1000;
+const TOO_OLD = 'The running backend is too old for this action. Restart the backend, then try again.';
+
+// An answer without its main field comes from another version of the backend.
+const MAIN_FIELDS = { tasks: 'groups', desktops: 'desktops' };
+
+const addressOf = (workspace, ...parts) => (
+  [`${BACKEND_URL}/api/work`, ...[workspace, ...parts].map(encodeURIComponent)].join('/')
+);
+
+const asSentence = text => text.replace(/[.\s]*$/, '.');
+
+async function readJson(response) {
+  try {
+    return await response.json();
+  } catch (error) {
+    // Cancelled requests must stay recognizable for the caller.
+    if (error instanceof DOMException) throw error;
+    return null;
+  }
+}
+
+async function fetchFromBackend(address, options, unreachableMessage) {
+  try {
+    return await fetch(address, { cache: 'no-store', ...options });
+  } catch (error) {
+    if (error instanceof DOMException) throw error;
+    throw new Error(unreachableMessage);
+  }
+}
+
+// ---------- Loading ----------
+
+function describeFailedAnswer(status, reason) {
+  if (reason) return `${asSentence(reason)} This page tries again every minute.`;
+  // Express answers an unknown address with a plain 404 page, so no reason means the route itself is missing.
+  if (status === 404) {
+    return 'The running backend does not know this page yet, because it was started before the page was added. Restart the backend, then press Refresh.';
+  }
+  return `The backend could not load your tasks (error ${status}). The backend window shows the reason. This page tries again every minute.`;
+}
+
+/** Returns one part ("tasks" or "desktops"), or throws an Error whose message can be shown to the user as it is. */
+export async function fetchWorkData(workspace, part, { skipCache, signal } = {}) {
+  const response = await fetchFromBackend(
+    `${addressOf(workspace, part)}${skipCache ? '?refresh=1' : ''}`,
+    { signal },
+    `The backend of this app is not running or cannot be reached. ${START_COMMAND} This page tries again every minute.`,
+  );
+  const answer = await readJson(response);
+  if (!response.ok) throw new Error(describeFailedAnswer(response.status, answer?.error));
+  if (!answer?.[MAIN_FIELDS[part]]) {
+    throw new Error('The backend sent an answer that this page cannot read. Restart the backend, then reload this page in the browser.');
+  }
+  return answer;
+}
+
+/** Returns the task with this key in its newest version, or null when no open task has this key any more. */
+export async function fetchTask(workspace, key) {
+  const { groups: { active = [], notStarted = [], waiting = [], parked = [] } } = await fetchWorkData(workspace, 'tasks');
+  return [...active, ...notStarted, ...waiting, ...parked].find(task => task.key === key) || null;
+}
+
+async function fetchSmallPart(address, whatFailed) {
+  const response = await fetchFromBackend(address, {}, `${whatFailed} The backend of this app cannot be reached.`);
+  const answer = await readJson(response);
+  if (response.status === 404 && !answer) throw new Error(TOO_OLD);
+  if (!response.ok || !answer) {
+    throw new Error(answer?.error ? asSentence(answer.error) : `${whatFailed} The backend window shows the reason (error ${response.status}).`);
+  }
+  return answer;
+}
+
+/** Newest first. */
+export async function fetchStatusHistory(workspace, key) {
+  const answer = await fetchSmallPart(addressOf(workspace, 'tasks', key, 'status'), 'The history could not be loaded.');
+  return answer.history || [];
+}
+
+/** What a new session of this task would get: the choices with their prompts, the folder, the skills. */
+export const fetchSessionStart = (workspace, key, subtask) => (
+  fetchSmallPart(
+    `${addressOf(workspace, 'tasks', key, 'start')}${subtask ? `?${new URLSearchParams({ subtask })}` : ''}`,
+    'The prompts for a new session could not be prepared.',
+  )
+);
+
+export const fetchRanking = workspace => (
+  fetchSmallPart(addressOf(workspace, 'rank'), 'The progress of the ranking could not be loaded.')
+);
+
+/** What is left on this PC of a finished task. Takes up to 20 seconds. */
+export const fetchCleanup = (workspace, key) => (
+  fetchSmallPart(addressOf(workspace, 'tasks', key, 'cleanup'), 'The list of what can be deleted could not be loaded.')
+);
+
+/** Returns the size of one copy or folder in bytes. */
+export async function fetchCleanupSize(workspace, key, id) {
+  const address = `${addressOf(workspace, 'tasks', key, 'cleanup', 'size')}?${new URLSearchParams({ id })}`;
+  const { sizeBytes } = await fetchSmallPart(address, 'The size could not be measured.');
+  return sizeBytes;
+}
+
+// ---------- Changes ----------
+
+function describeRefusedChange(status, reason) {
+  if (reason) return asSentence(reason);
+  if (status === 404) return TOO_OLD;
+  return `The backend could not do this (error ${status}). The backend window shows the reason.`;
+}
+
+/**
+ * Throws an Error whose message can be shown to the user as it is. "isConflict" means that the backend has newer
+ * data: somebody else changed the task, or only some of several joined tasks were changed.
+ * "isRefused" means that nothing was changed, and "isUnknownRoute" that the backend does not know this action.
+ * "advice" says what to do when the answer got lost. Returns the answer of the backend.
+ */
+async function sendChange(method, address, body, advice = 'check it before you try again', timeoutMs = CHANGE_TIMEOUT_MS) {
+  try {
+    const response = await fetchFromBackend(
+      address,
+      {
+        method,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+      `The backend of this app cannot be reached, so it is not certain that this was done. ${START_COMMAND} Then ${advice}.`,
+    );
+    const answer = await readJson(response);
+    if (response.ok) return answer;
+    throw Object.assign(new Error(describeRefusedChange(response.status, answer?.error)), {
+      isConflict: response.status === 409,
+      isRefused: response.status < 500,
+      isUnknownRoute: response.status === 404 && !answer,
+    });
+  } catch (error) {
+    if (!(error instanceof DOMException)) throw error;
+    throw new Error(`The backend did not answer within ${countOf(timeoutMs / 60000, 'minute')}, so it is not certain that this was done. Now ${advice}.`);
+  }
+}
+
+/** "change" has exactly one setting, for example { desktop: 2 }. With a split, "basedOn" is the version it replaces. */
+export const changeTask = (workspace, key, change) => (
+  sendChange('PATCH', addressOf(workspace, 'tasks', key), change)
+);
+
+export const changeState = (workspace, task, { state, desktop, comment = '' }) => (
+  sendChange('POST', addressOf(workspace, 'tasks', task.key, 'state'), {
+    state,
+    desktop,
+    comment,
+    expected: task.items.map(({ id, rev }) => ({ id, rev })),
+  })
+);
+
+export const saveStatus = (workspace, key, status) => (
+  sendChange('POST', addressOf(workspace, 'tasks', key, 'status'), status)
+);
+
+/**
+ * Starts Claude for this task and returns the id of the new session. "start" is { prompt, mode, model, subtask, clientId }.
+ * The same clientId never starts a second session.
+ */
+export async function startSession(workspace, key, start) {
+  const answer = await sendChange(
+    'POST', addressOf(workspace, 'tasks', key, 'sessions'), start, 'press Start Claude again, this cannot start the session twice',
+  );
+  if (!answer?.sessionId) throw new Error('The backend did not say which session it started. Press Refresh and look for it in the list of sessions.');
+  return answer.sessionId;
+}
+
+/**
+ * Deletes one item of the clean-up list and returns { result, reason }. The backend checks it again before.
+ * "isLossConfirmed" is true when the user agreed to the findings of this item.
+ */
+export async function deleteCleanupItem(workspace, key, id, isLossConfirmed) {
+  try {
+    const answer = await sendChange(
+      'POST',
+      addressOf(workspace, 'tasks', key, 'cleanup'),
+      { ids: [id], confirmLoss: isLossConfirmed ? [id] : [] },
+      'press “Check everything again”',
+      DELETE_TIMEOUT_MS,
+    );
+    return answer?.items?.[0] || { result: 'unknown', reason: 'The backend did not say what happened' };
+  } catch (error) {
+    if (error.isUnknownRoute) error.message = 'Deleting is not switched on yet.';
+    throw error;
+  }
+}
+
+const controlWindows = (workspace, ...command) => (
+  sendChange('POST', addressOf(workspace, 'windows', ...command), {}, 'look which windows are open', WINDOWS_TIMEOUT_MS)
+);
+
+/** Opens the browser windows of one desktop, or of all without "number". Returns { ok, message }. */
+export const openWindows = (workspace, number) => (
+  number ? controlWindows(workspace, 'open', number) : controlWindows(workspace, 'open-all')
+);
+
+/** Brings the windows of a desktop to the front, and opens them when there are none. Returns { ok, message }. */
+export const showWindows = (workspace, number) => controlWindows(workspace, 'show', number);
+
+export const startRanking = workspace => sendChange('POST', addressOf(workspace, 'rank'), {});

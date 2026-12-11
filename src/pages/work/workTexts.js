@@ -1,0 +1,72 @@
+const EFFORT_NAMES = { XS: 'extra small', S: 'small', M: 'medium', L: 'large', XL: 'extra large' };
+
+export function countOf(count, singular, plural = `${singular}s`) {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+export function describeAge(isoTime, now) {
+  const minutes = Math.floor(Math.max(0, now - new Date(isoTime).getTime()) / 60000);
+  if (Number.isNaN(minutes)) return 'at an unknown time';
+  if (minutes < 1) return 'less than a minute ago';
+  if (minutes < 60) return `${countOf(minutes, 'minute')} ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${countOf(hours, 'hour')} ago` : `${countOf(Math.floor(hours / 24), 'day')} ago`;
+}
+
+/** Counts the remaining time itself, because the answer of the backend can be a minute old. */
+export function describeCache({ cache, tokens }, now) {
+  const minutesLeft = cache?.warmUntil ? (new Date(cache.warmUntil).getTime() - now) / 60000 : 0;
+  if (minutesLeft > 0) {
+    const minutes = minutesLeft < 1 ? 'less than 1' : Math.floor(minutesLeft);
+    return { isWarm: true, text: `Cache is warm for ${minutes} more min` };
+  }
+  const cost = tokens ? `, the next prompt sends ${tokens.toLocaleString('en-US')} tokens` : '';
+  return { isWarm: false, text: `Cache is gone${cost}` };
+}
+
+/** "XS-S" becomes "XS-S (extra small to small)". */
+export function describeEffort(effort) {
+  const names = effort.split(/[-–]/).map(size => EFFORT_NAMES[size.trim()]);
+  return names.every(Boolean) ? `${effort} (${names.join(' to ')})` : effort;
+}
+
+export function describeFilesOnDisk({ repoCopies, otherFiles }) {
+  const parts = [];
+  if (repoCopies) parts.push(countOf(repoCopies, 'repo copy', 'repo copies'));
+  if (otherFiles) parts.push(countOf(otherFiles, 'other file'));
+  return parts.join(', ');
+}
+
+/** "4346+4345" becomes "#4346 and #4345". */
+export const describeKey = key => key.split('+').map(id => `#${id}`).join(' and ');
+
+/** "11 Dec, 13:40" */
+export function describeMoment(isoTime) {
+  const date = new Date(isoTime);
+  if (Number.isNaN(date.getTime())) return 'Unknown time';
+  return date.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+
+/** The states of all DevOps tasks that are done together, usually just one: "Active" or "Active and Review". */
+export const describeStates = items => [...new Set(items.map(item => item.state))].join(' and ');
+
+const MAX_TURN_LENGTH = 120;
+const MAX_SUBTASK_LENGTH = 60;
+
+const shorten = (text, maxLength) => (text.length > maxLength ? `${text.slice(0, maxLength).trim()}…` : text);
+
+/** Names the subtask that a status is about, for the middle of a sentence. Empty when it is about the whole task. */
+export function describeSubtask({ subtask, subtaskTitle }) {
+  if (subtask == null) return '';
+  return subtaskTitle ? `subtask “${shorten(subtaskTitle, MAX_SUBTASK_LENGTH)}”` : 'a deleted subtask';
+}
+
+/** What the statuses ask from the user is more exact than what the pull requests tell. */
+export const isTurnInStatus = ({ openNeeds = [], isStatusMaybeOld }) => openNeeds.length > 0 && !isStatusMaybeOld;
+
+export function findTurn(task) {
+  if (!isTurnInStatus(task)) return task.turn;
+  const [newest, ...others] = task.openNeeds;
+  const more = others.length > 0 ? ` (and ${others.length} more)` : '';
+  return { who: 'you', text: `Needs you: ${shorten(newest.text, MAX_TURN_LENGTH)}${more}` };
+}

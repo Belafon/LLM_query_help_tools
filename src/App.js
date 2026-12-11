@@ -16,7 +16,7 @@ function App() {
             {pageRegistry.map((page) => (
               <Route
                 key={page.path}
-                path={page.path}
+                path={page.routePath || page.path}
                 element={<page.component />}
               />
             ))}

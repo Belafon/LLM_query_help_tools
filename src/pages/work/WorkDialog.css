@@ -1,0 +1,178 @@
+/* Uses the colours and small parts of WorkPage.css. */
+.work-dialog {
+  width: min(600px, calc(100vw - 32px));
+  max-height: 88vh;
+  overflow-y: auto;
+  padding: 20px 22px;
+  border: 1px solid var(--work-line);
+  border-radius: 8px;
+  background: var(--work-panel);
+  color: var(--work-text);
+}
+
+.work-dialog::backdrop {
+  background: rgb(0 0 0 / 0.6);
+}
+
+.work-dialog form {
+  display: grid;
+  gap: 14px;
+}
+
+.work-dialog h2 {
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--work-strong);
+}
+
+.work-dialog-tasks {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.work-dialog-tasks,
+.work-dialog-subject {
+  color: var(--work-strong);
+}
+
+.work-dialog-end {
+  position: sticky;
+  bottom: -20px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: -20px;
+  padding: 10px 0 20px;
+  background: var(--work-panel);
+}
+
+.work-dialog-second {
+  margin-right: auto;
+}
+
+.work-page .work-button.work-button-main {
+  border-color: #0b5f93;
+  background: #0b5f93;
+  color: #fff;
+}
+
+.work-page .work-button.work-button-main:hover {
+  background: #0f74b3;
+}
+
+/* Stays on the page while empty, so that screen readers announce what appears in it. */
+.work-dialog [role='alert']:empty {
+  margin-top: -14px;
+}
+
+/* ---------- Fields ---------- */
+
+.work-field {
+  display: grid;
+  gap: 4px;
+}
+
+.work-dialog fieldset {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.work-dialog legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+
+.work-field > label,
+.work-dialog legend {
+  font-weight: 600;
+  color: var(--work-strong);
+}
+
+.work-field input,
+.work-field textarea,
+.work-assign select {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--work-line);
+  border-radius: 4px;
+  background: #0d1117;
+  font: inherit;
+  color: inherit;
+}
+
+.work-field textarea {
+  field-sizing: content;
+  min-height: 58px;
+  resize: vertical;
+}
+
+.work-choice > label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.work-choice-numbers {
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+}
+
+.work-choice-numbers legend {
+  grid-column: 1 / -1;
+}
+
+.work-choice-numbers > label {
+  justify-content: center;
+  gap: 4px;
+  padding: 5px 0;
+  border: 1px solid var(--work-line);
+  border-radius: 4px;
+}
+
+.work-choice-numbers > label:has(:checked) {
+  border-color: var(--work-accent);
+  background: var(--work-raise);
+  color: var(--work-strong);
+}
+
+.work-subtask-fields > legend {
+  margin-bottom: 0;
+}
+
+.work-dialog .work-subtask-fields {
+  gap: 10px;
+  padding: 10px 14px 12px;
+  border: 1px solid var(--work-line);
+  border-radius: 6px;
+}
+
+.work-dialog .work-subtask-fields > legend {
+  padding: 0 6px;
+}
+
+.work-subtask-fields > .work-link,
+.work-dialog form > .work-button {
+  justify-self: start;
+}
+
+.work-assign {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 220px);
+  gap: 4px 14px;
+  align-items: center;
+}
+
+@media (max-width: 560px) {
+  .work-assign {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

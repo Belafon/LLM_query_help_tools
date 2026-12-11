@@ -7,10 +7,13 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { LOOPBACK_HOST, corsOptions, isAllowedRequest, requireLocalAccess } = require('./localAccess');
+const createWorkRouter = require('./work/router');
+const { watchWorkFiles } = require('./work/workChanges');
 
 const app = express();
 const server = http.createServer(app);
-const wss = new WebSocket.Server({ server });
+const wss = new WebSocket.Server({ server, verifyClient: ({ req }) => isAllowedRequest(req) });
 
 const PORT = process.env.PORT || 3456;
 
@@ -108,8 +111,17 @@ function saveSecretValues(values) {
   fs.writeFileSync(SECRET_VALUES_FILE, JSON.stringify(values, null, 2), 'utf8');
 }
 
-app.use(cors());
+app.use(requireLocalAccess);
+app.use(cors(corsOptions));
 app.use(express.json());
+
+function sendToAllPages(message) {
+  wss.clients.forEach(client => {
+    if (client.readyState === WebSocket.OPEN) client.send(JSON.stringify(message));
+  });
+}
+app.use('/api/work', createWorkRouter({ broadcast: sendToAllPages }));
+watchWorkFiles({ broadcast: sendToAllPages });
 
 // Endpoint to read files by absolute path
 app.post('/api/read-files', async (req, res) => {
@@ -2004,15 +2016,14 @@ process.on('SIGINT', () => {
 
   runningAHKScripts.clear();
 
-  // Stop launcher GUI
-  if (launcherProcess) {
+  for (const [fileName, program] of ahkPrograms) {
     try {
-      launcherProcess.kill();
+      program.kill();
     } catch (e) {
-      console.log('Could not stop launcher GUI:', e.message);
+      console.log(`Could not stop ${fileName}:`, e.message);
     }
-    launcherProcess = null;
   }
+  ahkPrograms.clear();
 
   server.close(() => {
     console.log('Server shut down');
@@ -2050,40 +2061,42 @@ function startAutoStartScripts() {
   }
 }
 
-let launcherProcess = null;
+// The app's own AutoHotkey programs in user_data. They run as long as the backend.
+const ahkPrograms = new Map();
 
-function startLauncherGui() {
-  const launcherPath = path.join(__dirname, '..', 'user_data', 'launcher_gui.ahk');
-  if (!fs.existsSync(launcherPath)) {
-    console.log('Launcher GUI not found at:', launcherPath);
+function startAhkProgram(fileName, description) {
+  const programPath = path.join(__dirname, '..', 'user_data', fileName);
+  if (!fs.existsSync(programPath)) {
+    console.log('AutoHotkey program not found at:', programPath);
     return;
   }
 
   const ahkPath = findAutoHotkeyExecutable();
   if (!ahkPath) {
-    console.log('Cannot start launcher GUI: AutoHotkey executable not found.');
+    console.log(`Cannot start ${fileName}: AutoHotkey executable not found.`);
     return;
   }
 
-  console.log('Starting launcher GUI (Ctrl+F4)...');
-  launcherProcess = spawn(ahkPath, [launcherPath], {
-    cwd: path.join(__dirname, '..', 'user_data'),
+  console.log(`Starting ${fileName} (${description})...`);
+  const program = spawn(ahkPath, [programPath], {
+    cwd: path.dirname(programPath),
     detached: false,
     stdio: 'ignore'
   });
+  ahkPrograms.set(fileName, program);
 
-  launcherProcess.on('exit', (code) => {
-    console.log(`Launcher GUI exited with code ${code}`);
-    launcherProcess = null;
+  program.on('exit', (code) => {
+    console.log(`${fileName} exited with code ${code}`);
+    ahkPrograms.delete(fileName);
   });
 
-  launcherProcess.on('error', (err) => {
-    console.error('Failed to start launcher GUI:', err.message);
-    launcherProcess = null;
+  program.on('error', (err) => {
+    console.error(`Failed to start ${fileName}:`, err.message);
+    ahkPrograms.delete(fileName);
   });
 }
 
-server.listen(PORT, () => {
+server.listen(PORT, LOOPBACK_HOST, () => {
   console.log('===================================================');
   console.log(`PowerShell Backend Service running on port ${PORT}`);
   console.log(`Health check: http://localhost:${PORT}/health`);
@@ -2098,8 +2111,8 @@ server.listen(PORT, () => {
   // Start auto-start scripts after server is up
   startAutoStartScripts();
 
-  // On Windows, auto-start the launcher GUI (Ctrl+F4 hotkey)
   if (isWindows) {
-    startLauncherGui();
+    startAhkProgram('launcher_gui.ahk', 'Ctrl+F4');
+    startAhkProgram('window_hotkeys.ahk', 'Ctrl+Alt+H/J/K/L');
   }
 });

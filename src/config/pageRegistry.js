@@ -4,6 +4,9 @@ import HotkeyManager from '../pages/HotkeyManager';
 import WorkspaceManager from '../pages/WorkspaceManager';
 import PathManager from '../pages/PathManager';
 import SecretManager from '../pages/SecretManager';
+import WorkPage from '../pages/work/WorkPage';
+import DesktopPage from '../pages/work/DesktopPage';
+import { DESKTOP_ROUTE } from '../pages/work/workPaths';
 
 // Central registry of all pages
 const pageRegistry = [
@@ -36,6 +39,20 @@ const pageRegistry = [
     path: '/secrets',
     name: 'Secret Manager',
     component: SecretManager,
+  },
+  {
+    path: '/w/webapi-server/work',
+    // The sidebar links to "path". The optional "routePath" also accepts other workspace ids.
+    routePath: '/w/:workspace/work',
+    name: 'My work',
+    component: WorkPage,
+  },
+  {
+    path: DESKTOP_ROUTE,
+    name: 'Desktop',
+    component: DesktopPage,
+    // Opened with the tabs on "My work", so it needs no link of its own.
+    isHiddenInSidebar: true,
   },
   // Add more pages here as you create them
   // Example:

@@ -2,9 +2,11 @@
 
 # Secrets - actual secret values are stored here (never committed)
 /user_data/secrets/
+/user_data/cockpit/
 
 # dependencies
 /node_modules
+/backend/node_modules
 /.pnp
 .pnp.js
 
