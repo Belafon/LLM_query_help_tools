@@ -2,6 +2,9 @@
 
 # Secrets - actual secret values are stored here (never committed)
 /user_data/secrets/
+
+# PR review reports and their history (personal, written by review agents)
+/user_data/reviews/
 /user_data/cockpit/
 
 # dependencies

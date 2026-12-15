@@ -51,6 +51,7 @@ const Sidebar = ({ pages }) => {
       'Workspaces': '📁',
       'Path Manager': '🔗',
       'Secret Manager': '🔐',
+      'Review Viewer': '📝',
       'My work': '✅',
       'Settings': '⚙️',
       // Add more icons as you add more pages

@@ -4,6 +4,7 @@ import HotkeyManager from '../pages/HotkeyManager';
 import WorkspaceManager from '../pages/WorkspaceManager';
 import PathManager from '../pages/PathManager';
 import SecretManager from '../pages/SecretManager';
+import ReviewViewer from '../pages/ReviewViewer';
 import WorkPage from '../pages/work/WorkPage';
 import DesktopPage from '../pages/work/DesktopPage';
 import { DESKTOP_ROUTE } from '../pages/work/workPaths';
@@ -39,6 +40,11 @@ const pageRegistry = [
     path: '/secrets',
     name: 'Secret Manager',
     component: SecretManager,
+  },
+  {
+    path: '/reviews',
+    name: 'Review Viewer',
+    component: ReviewViewer,
   },
   {
     path: '/w/webapi-server/work',

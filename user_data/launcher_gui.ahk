@@ -173,8 +173,9 @@ LoadScripts() {
             desc := parts[3]
             contentBase64 := parts[4]
             runInBg := (parts.Length >= 5 && parts[5] = "1") ? true : false
+            scriptType := (parts.Length >= 6) ? parts[6] : "powershell"
 
-            result.Push({id: id, name: name, description: desc, contentBase64: contentBase64, runInBackground: runInBg})
+            result.Push({id: id, name: name, description: desc, contentBase64: contentBase64, runInBackground: runInBg, scriptType: scriptType})
         }
     }
 
@@ -187,13 +188,23 @@ RunScript(scriptObj) {
     ; Log usage
     FileAppend(A_Now . "|" . scriptObj.id . "`n", "usage.log")
 
+    ; URL entries (e.g. Review Viewer) are opened directly, so the browser gets focus
+    if (scriptObj.scriptType = "url") {
+        try {
+            Run(Base64DecodeUtf8(scriptObj.contentBase64))
+        } catch {
+            MsgBox("Failed to open " . scriptObj.name)
+        }
+        return
+    }
+
     ; Prepare JSON payload
     WebRequest := ComObject("WinHttp.WinHttpRequest.5.1")
     WebRequest.Open("POST", BackendUrl . "/api/execute", false)
     WebRequest.SetRequestHeader("Content-Type", "application/json")
 
     runInBg := scriptObj.runInBackground ? "true" : "false"
-    json := '{"scriptName": "' . EscapeJSON(scriptObj.name) . '", "scriptBase64": "' . scriptObj.contentBase64 . '", "restoreFocus": true, "runInBackground": ' . runInBg . '}'
+    json := '{"scriptName": "' . EscapeJSON(scriptObj.name) . '", "scriptBase64": "' . scriptObj.contentBase64 . '", "restoreFocus": true, "runInBackground": ' . runInBg . ', "scriptType": "' . EscapeJSON(scriptObj.scriptType) . '"}'
 
     try {
         WebRequest.Send(json)
@@ -209,4 +220,13 @@ EscapeJSON(str) {
     str := StrReplace(str, "`r", "")
     str := StrReplace(str, "`t", "\t")
     return str
+}
+
+Base64DecodeUtf8(b64) {
+    ; CRYPT_STRING_BASE64 = 1
+    size := 0
+    DllCall("Crypt32\CryptStringToBinary", "Str", b64, "UInt", 0, "UInt", 1, "Ptr", 0, "UInt*", &size, "Ptr", 0, "Ptr", 0)
+    buf := Buffer(size)
+    DllCall("Crypt32\CryptStringToBinary", "Str", b64, "UInt", 0, "UInt", 1, "Ptr", buf, "UInt*", &size, "Ptr", 0, "Ptr", 0)
+    return StrGet(buf, size, "UTF-8")
 }

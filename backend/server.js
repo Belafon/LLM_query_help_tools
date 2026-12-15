@@ -173,6 +173,48 @@ app.post('/api/read-files', async (req, res) => {
   res.json({ results });
 });
 
+// Review reports (markdown files written by review agents into user_data/reviews)
+const REVIEWS_DIR = path.join(USER_DATA_DIR, 'reviews');
+
+function listReviewFiles() {
+  if (!fs.existsSync(REVIEWS_DIR)) return [];
+  return fs.readdirSync(REVIEWS_DIR)
+    .filter(name => name.toLowerCase().endsWith('.md'))
+    .map(name => {
+      const stats = fs.statSync(path.join(REVIEWS_DIR, name));
+      return { name, mtime: stats.mtimeMs, size: stats.size };
+    })
+    // File names start with a date, so a descending name sort puts the latest review first
+    .sort((a, b) => b.name.localeCompare(a.name));
+}
+
+app.get('/api/reviews', (req, res) => {
+  try {
+    res.json({ files: listReviewFiles() });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.get('/api/reviews/:name', (req, res) => {
+  const { name } = req.params;
+  // Only plain .md file names inside the reviews folder, no path traversal
+  if (name !== path.basename(name) || !name.toLowerCase().endsWith('.md')) {
+    return res.status(400).json({ error: 'Invalid review file name' });
+  }
+  const filePath = path.join(REVIEWS_DIR, name);
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'Review file not found' });
+  }
+  try {
+    const stats = fs.statSync(filePath);
+    const content = fs.readFileSync(filePath, 'utf8').replace(/^﻿/, '');
+    res.json({ name, mtime: stats.mtimeMs, content });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // Health check endpoint
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', message: 'PowerShell Backend Service is running' });
@@ -181,7 +223,7 @@ app.get('/health', (req, res) => {
 // Execute script endpoint (for external tools like AHK)
 app.post('/api/execute', async (req, res) => {
   console.log('Received /api/execute request');
-  const { script, scriptName, restoreFocus, scriptBase64, runInBackground } = req.body;
+  const { script, scriptName, restoreFocus, scriptBase64, runInBackground, scriptType } = req.body;
 
   let scriptContent = script;
   if (scriptBase64) {
@@ -197,6 +239,16 @@ app.post('/api/execute', async (req, res) => {
   if (!scriptContent) {
     console.error('No script content provided');
     return res.status(400).json({ error: 'Script content is required' });
+  }
+
+  if (scriptType === 'url') {
+    // Open a page in the default browser (e.g. the built-in "Review Viewer" launcher entry)
+    const url = scriptContent.trim();
+    const opener = isWindows
+      ? { cmd: 'cmd.exe', args: ['/c', 'start', '', url] }
+      : { cmd: isMac ? 'open' : 'xdg-open', args: [url] };
+    spawn(opener.cmd, opener.args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    return res.json({ success: true, message: `Opened ${url}` });
   }
 
   try {

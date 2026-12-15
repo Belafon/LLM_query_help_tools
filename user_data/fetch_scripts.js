@@ -4,6 +4,7 @@ const path = require('path');
 try {
     const settingsPath = path.join(__dirname, 'settings.json');
     let currentWorkspace = 'Default';
+    let frontendUrl = 'http://localhost:3000';
     
     if (fs.existsSync(settingsPath)) {
         try {
@@ -11,8 +12,21 @@ try {
             if (settings.currentWorkspace) {
                 currentWorkspace = settings.currentWorkspace;
             }
+            if (settings.frontendUrl) {
+                frontendUrl = settings.frontendUrl.replace(/\/+$/, '');
+            }
         } catch (e) {}
     }
+
+    // Built-in launcher entries, available in every workspace
+    const builtInScripts = {
+        '__review_viewer__': {
+            name: 'Review Viewer',
+            description: 'Open the latest PR review report from user_data/reviews',
+            content: `${frontendUrl}/reviews`,
+            scriptType: 'url'
+        }
+    };
     
     const scriptsPath = path.join(__dirname, 'workspaces', currentWorkspace, 'scripts.json');
     const usagePath = path.join(__dirname, 'usage.log');
@@ -39,7 +53,7 @@ try {
     if (fs.existsSync(scriptsPath)) {
         const content = fs.readFileSync(scriptsPath, 'utf8');
         const data = JSON.parse(content);
-        const scripts = data['powershell-scripts'] || {};
+        const scripts = { ...(data['powershell-scripts'] || {}), ...builtInScripts };
         
         // Convert to array for sorting
         const scriptArray = [];
@@ -66,13 +80,14 @@ try {
             // Use Linux content when available and on Linux
             const rawContent = (isLinux && script.contentLinux) ? script.contentLinux : (script.content || '');
             const contentBase64 = Buffer.from(rawContent).toString('base64');
-            // Output: ID|Name|Description|Base64Content|RunInBackground
+            // Output: ID|Name|Description|Base64Content|RunInBackground|ScriptType
             // Sanitize Name and Description to remove pipes and newlines
             const name = (script.name || '').replace(/\|/g, '-').replace(/[\r\n]+/g, ' ');
             const desc = (script.description || '').replace(/\|/g, '-').replace(/[\r\n]+/g, ' ');
             const runInBackground = script.runInBackground ? '1' : '0';
+            const scriptType = script.scriptType || 'powershell';
 
-            console.log(`${script.id}|${name}|${desc}|${contentBase64}|${runInBackground}`);
+            console.log(`${script.id}|${name}|${desc}|${contentBase64}|${runInBackground}|${scriptType}`);
         }
         console.log("---END---");
     }
