@@ -1,0 +1,109 @@
+/* One line about a review of a PR, which opens what the review says (ReviewReportPart.js) */
+
+.report-part {
+  margin: 4px 0;
+  min-width: 0;
+}
+
+.report-part-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.work-page button.report-part-toggle {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.report-part-toggle {
+  min-width: 0;
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+
+.work-page button.report-part-toggle::before {
+  content: '▸ ';
+  color: var(--work-muted);
+}
+
+.work-page button.report-part-toggle[aria-expanded='true']::before {
+  content: '▾ ';
+}
+
+.work-page button.report-part-toggle:hover .report-part-label,
+.work-page button.report-part-toggle[aria-expanded='true'] .report-part-label {
+  color: var(--work-strong);
+}
+
+.report-part-label {
+  color: var(--work-muted);
+}
+
+.report-part-link {
+  flex: none;
+  font-size: 0.82rem;
+}
+
+.report-part-body {
+  max-width: 90ch;
+  margin: 6px 0 8px;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--work-line);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.report-part-body h3,
+.report-part-body h4,
+.report-part-body h5,
+.report-part-body h6 {
+  margin: 12px 0 4px;
+  font-size: 0.92rem;
+  color: var(--work-strong);
+}
+
+.report-part-body p,
+.report-part-body ul,
+.report-part-body ol {
+  margin: 4px 0;
+}
+
+.report-part-body table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 6px 0;
+}
+
+.report-part-body th,
+.report-part-body td {
+  padding: 3px 8px;
+  border: 1px solid var(--work-line);
+  vertical-align: top;
+  text-align: left;
+  /* "anywhere" of the body would squeeze a column down to one letter, for example a thread number */
+  overflow-wrap: break-word;
+}
+
+.report-part-change {
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--work-line);
+}
+
+.report-part-questions {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.report-part-questions li + li {
+  margin-top: 6px;
+}

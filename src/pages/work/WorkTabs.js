@@ -5,7 +5,7 @@ import ProjectSwitch from './ProjectSwitch';
 import { SHOW_ALL_KEYS } from './shortcuts/shortcutTexts';
 import SmallMenu from './SmallMenu';
 import { useWork } from './WorkActions';
-import { DESKTOP_NUMBERS, desktopPath, workPath } from './workPaths';
+import { DESKTOP_NUMBERS, desktopPath, reviewsPath, workPath } from './workPaths';
 import { countOf } from './workTexts';
 
 const ShortcutsButton = () => {
@@ -17,9 +17,14 @@ const ShortcutsButton = () => {
   );
 };
 
+// The windows are placed by an AutoHotkey script of the backend. The backend accepts only pages of the same PC, so the
+// system of the browser is the one of the backend.
+const canPlaceWindows = () => /^win/i.test(navigator.userAgentData?.platform || navigator.platform || '');
+
 const WindowsMenu = () => {
   const { openWindows } = useWork();
   const { number } = useParams();
+  if (!canPlaceWindows()) return null;
   const actions = [{ label: 'Open the windows of all desktops', run: () => openWindows() }];
   if (number) actions.push({ label: `Open the windows of desktop ${number}`, run: () => openWindows(number) });
   return <SmallMenu label="Windows" actions={actions} />;
@@ -29,8 +34,9 @@ const WindowsMenu = () => {
 const WorkTabs = ({ workspace, activeCounts, children }) => (
   <div className="work-top" data-part="tabs">
     <ProjectSwitch workspace={workspace} />
-    <nav className="work-tabs" aria-label="My work and desktops">
+    <nav className="work-tabs" aria-label="My work, reviews and desktops">
       <NavLink className="work-tab" to={workPath(workspace)}>My work</NavLink>
+      <NavLink className="work-tab" to={reviewsPath(workspace)} title="Changes of colleagues that you review">Reviews</NavLink>
       {DESKTOP_NUMBERS.map(number => {
         const count = activeCounts && (activeCounts[number] || 0);
         const countText = activeCounts ? countOf(count, 'active task') : undefined;

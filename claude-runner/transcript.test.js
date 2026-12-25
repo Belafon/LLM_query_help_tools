@@ -157,8 +157,12 @@ test('opens a transcript of 60 MB fast', async t => {
   assert.ok(milliseconds < 500, `${milliseconds} ms`);
 });
 
+// Windows: <drive>:\wt\my app\ is in "<drive>--wt-my-app"; Linux: /wt/my app/ is in "-wt-my-app"
 test('finds the transcript like Claude does', () => {
-  assert.equal(transcriptPath('P:/projects', 'H:/wt/my app/', 'id'), path.join('P:/projects', 'H--wt-my-app', 'id.jsonl'));
+  const projectsDir = path.join(os.tmpdir(), 'projects');
+  const root = path.parse(process.cwd()).root;
+  const folderName = process.platform === 'win32' ? `${root[0]}--wt-my-app` : '-wt-my-app';
+  assert.equal(transcriptPath(projectsDir, `${path.join(root, 'wt', 'my app')}${path.sep}`, 'id'), path.join(projectsDir, folderName, 'id.jsonl'));
 });
 
 test('live messages replace older versions and are added when the transcript does not have them yet', () => {

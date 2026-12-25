@@ -74,12 +74,13 @@ const History = ({ id, taskKey, subtaskId, version }) => {
 /**
  * The status of a task, or of one of its subtasks. "owner" is the object of the backend that carries the status.
  * "subject" names the owner in the dialog. The newest status of a task can be about one of its subtasks. Shows nothing when the backend is too old to send a status.
+ * "onOpenSession" gets the session in which the user answers a "Needs you".
  */
-const StatusBox = ({ owner, taskKey, subtaskId = null, subject, now }) => {
+const StatusBox = ({ owner, taskKey, subtaskId = null, subject, now, onOpenSession }) => {
   const { openDialog } = useWork();
   const [isHistoryOpen, setIsHistoryOpen] = useState(false);
   const historyId = useId();
-  const { status, openNeeds = [], isStatusMaybeOld, statusCount } = owner;
+  const { status, lastEvent, openNeeds = [], isStatusMaybeOld, statusCount } = owner;
   if (status === undefined) return null;
   const isWholeTask = subtaskId === null;
   const subtaskOfStatus = isWholeTask && status ? describeSubtask(status) : '';
@@ -113,6 +114,12 @@ const StatusBox = ({ owner, taskKey, subtaskId = null, subject, now }) => {
   return (
     <div className={`desk-status ${subtaskId ? 'desk-status-small' : ''} ${status ? '' : 'desk-status-none'}`} data-part="task">
       {!status && <p className="work-muted">No session has reported a status yet</p>}
+      {!status && lastEvent && (
+        <p>
+          Last in DevOps: {lastEvent.text}
+          <span className="work-small"> ({describeAge(lastEvent.at, now)})</span>
+        </p>
+      )}
       {status && (
         <>
           {subtaskOfStatus && <p className="work-small">This status is about {subtaskOfStatus}.</p>}
@@ -132,9 +139,21 @@ const StatusBox = ({ owner, taskKey, subtaskId = null, subject, now }) => {
             <Line name="Next">{status.next}</Line>
           </dl>
           {openNeeds.map(need => (
-            <StatusLabel key={need.subtask ?? ''} kind="you">
-              Needs you{isWholeTask && need.subtask != null && ` for ${describeSubtask(need)}`}: {need.text}
-            </StatusLabel>
+            <div key={need.subtask ?? ''} className="desk-status-need">
+              <StatusLabel kind="you">
+                Needs you{isWholeTask && need.subtask != null && ` for ${describeSubtask(need)}`}: {need.text}
+              </StatusLabel>
+              {need.askedIn && onOpenSession && (
+                <button
+                  type="button"
+                  className="work-link"
+                  title={`Open the chat of the Claude session that asks: ${need.askedIn.title || 'without a title'}`}
+                  onClick={() => onOpenSession(need.askedIn)}
+                >
+                  Open the session
+                </button>
+              )}
+            </div>
           ))}
           {isStatusMaybeOld && (
             <p className="desk-status-old">This status may be out of date, a session worked after it.</p>

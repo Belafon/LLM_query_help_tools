@@ -1,20 +1,21 @@
-const os = require('os');
 const path = require('path');
 const { createDevopsClient } = require('./devopsClient');
 const { listEntries } = require('./copiesOnDisk');
 const { readCopyStates } = require('./copyStates');
-const { createSessionSource } = require('./claudeSessions');
+const { createSessionSource, createTranscriptReader, claudeConfigDir } = require('./claudeSessions');
 const { readWorkspaceConfig, readPriorities, readTaskSettings, readReportedLinks } = require('./workspaceFiles');
 const { buildTaskOverview, idsToLookUp, linkedPullRequests, repoNameById } = require('./taskModel');
 const { buildDesktopOverview, findCopiesOfActiveItems } = require('./desktopModel');
 const { readLastSeen } = require('./afterLoad');
 const { findItemsToRank } = require('./rankingModel');
 const { readHistory, readLastReports } = require('../taskStatus/statusHistory');
+const { readReportParts } = require('./reviewReports');
 
 const LOOKED_UP_FIELDS = ['System.Title', 'System.State', 'System.TeamProject', 'System.AssignedTo'];
 
-// Kept between loads, because it remembers what it has already read
-const loadSessions = createSessionSource({ projectsDir: path.join(os.homedir(), '.claude', 'projects') });
+// Kept between loads, because it remembers what it has already read. The Sessions page reads the same files, so it shares it.
+const readTranscripts = createTranscriptReader(path.join(claudeConfigDir(), 'projects'));
+const loadSessions = createSessionSource({ readSessions: readTranscripts });
 
 // ---------- DevOps ----------
 
@@ -134,9 +135,11 @@ async function buildWorkOverview(cockpitDir, workspaceId, sources) {
   const { priorities } = ranking;
   const { taskSettings } = settings;
   await addMissingCopyStates(sources, taskSettings);
+  // The review reports are in user_data/reviews, next to the cockpit folder
+  const reports = readReportParts(path.join(cockpitDir, '..', 'reviews'));
 
   const { groups, ...counts } = buildTaskOverview({
-    config, userId, priorities, pullRequests, branches, openItems, otherItems, diskEntries: disk.entries
+    config, userId, priorities, pullRequests, branches, openItems, otherItems, diskEntries: disk.entries, reportParts: reports.parts
   });
   const { desktops, assigned, statuses } = buildDesktopOverview({
     config, groups, priorities, taskSettings, branches, copyStates,
@@ -150,17 +153,22 @@ async function buildWorkOverview(cockpitDir, workspaceId, sources) {
     now: Date.now()
   });
 
+  // The sessions that the Desktop page shows, for the marks of their chats on My work
+  const sessionIds = new Map(desktops.flatMap(desktop => desktop.tasks).map(task => [
+    task.key, [task, ...(task.split ? task.split.subtasks : [])].flatMap(part => part.sessions.map(({ id }) => id))
+  ]));
+
   const head = { workspace: { id: workspaceId, name: config.name || workspaceId }, fetchedAt };
   return {
     tasks: {
       ...head,
-      problem: joinProblems([ranking.problem, settings.problem, describeUnreadableFolders(disk.unreadableFolders)]),
+      problem: joinProblems([ranking.problem, settings.problem, describeUnreadableFolders(disk.unreadableFolders), ...reports.problems]),
       ...counts,
       ranking: { toRank: findItemsToRank({ groups, openItems, priorities }).length },
       targetStates: listTargetStates(config),
       groups: {
         ...groups,
-        active: groups.active.map(task => ({ ...task, ...statuses.get(task.key), desktop: assigned.get(task.key) })),
+        active: groups.active.map(task => ({ ...task, ...statuses.get(task.key), desktop: assigned.get(task.key), sessionIds: sessionIds.get(task.key) || [] })),
         notStarted: groups.notStarted.map(task => ({ ...task, suggestedDesktop: assigned.get(task.key) }))
       }
     },
@@ -172,4 +180,10 @@ async function buildWorkOverview(cockpitDir, workspaceId, sources) {
   };
 }
 
-module.exports = { loadSources, buildWorkOverview, listTargetStates };
+// Only the Claude sessions of these folders, with the same reader that remembers what it has read
+const loadClaudeSessions = folders => loadSessions(folders);
+
+// The sessions of all project folders, for the Sessions page
+const loadAllClaudeSessions = () => loadSessions(null);
+
+module.exports = { loadSources, buildWorkOverview, listTargetStates, loadClaudeSessions, loadAllClaudeSessions };

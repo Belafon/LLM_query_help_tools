@@ -28,15 +28,23 @@ function hasUnreportedWork(sessions, status, lastReports) {
   });
 }
 
+// The session in which the user answers what a status needs, when it is one of the task's sessions. The chat needs its folder.
+function findAskingSession(report, sessions) {
+  const session = report.askedIn && sessions.find(({ id }) => id === report.askedIn);
+  return session ? { id: session.id, title: session.title || '', cwd: session.cwd || null } : null;
+}
+
 // `reports` are of Claude or the user, and the newest one is shown. `latest` has the last report of each part
-// that can need something from the user.
-function describePart({ reports, latest, event = null, sessions, lastReports, statusCount, titles }) {
+// that can need something from the user. `allSessions` are the sessions of the whole task.
+function describePart({ reports, latest, event = null, sessions, allSessions = sessions, lastReports, statusCount, titles }) {
   const shown = newest(reports);
   return {
     status: shown ? toStatusView(shown, event, titles) : null,
+    // Without a report the page still shows what happened last in DevOps, such as a merged PR
+    lastEvent: !shown && event ? { text: event.last, at: event.at } : null,
     openNeeds: latest
       .filter(report => report && report.needsYou)
-      .map(report => ({ ...nameSubtask(titles, report.subtask), text: report.needsYou, at: report.at }))
+      .map(report => ({ ...nameSubtask(titles, report.subtask), text: report.needsYou, at: report.at, askedIn: findAskingSession(report, allSessions) }))
       .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
     isStatusMaybeOld: Boolean(shown) && hasUnreportedWork(sessions, shown, lastReports),
     statusCount
@@ -61,7 +69,9 @@ function describeStatuses({ history, subtasks, sessions, lastReports }) {
       const id = subtaskId(subtask, index);
       const ownReports = reportsOf(id);
       const ownSessions = sessions.filter(session => (subtask.sessions || []).includes(session.id));
-      return [id, describePart({ reports: ownReports, latest: [newest(ownReports)], sessions: ownSessions, lastReports, statusCount: ownReports.length, titles })];
+      return [id, describePart({
+        reports: ownReports, latest: [newest(ownReports)], sessions: ownSessions, allSessions: sessions, lastReports, statusCount: ownReports.length, titles
+      })];
     }))
   };
 }

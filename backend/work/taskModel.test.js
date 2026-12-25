@@ -188,8 +188,35 @@ test('a PR belongs to the linked task, else to the task in its branch name', () 
   assert.deepEqual(groups.active[2].turn, { who: 'none', text: '' });
   assert.deepEqual(groups.prsWithoutTask, [{
     id: 503, url: 'https://devops.example/Org/My%20Project/_git/api-repo/pullrequest/503', repo: 'Api', title: 'PR 503',
-    branch: 'fix/11002-x', isDraft: false, autoComplete: false, turn: { who: 'you', text: 'Needs you: merge the PR' }
+    branch: 'fix/11002-x', isDraft: false, autoComplete: false, turn: { who: 'you', text: 'Needs you: complete the PR, it is approved' },
+    commentsToAnswer: 0, threads: [], report: null
   }]);
+});
+
+test('my PR lists the threads that people wrote, open first, and which of them wait for my answer', () => {
+  const ann = { id: 'ann', displayName: 'Ann Lee' };
+  const me = { id: ME, displayName: 'Ondra Me' };
+  const at = time => ({ publishedDate: `2026-01-0${time}T10:00:00Z` });
+  const threads = [
+    { id: 1, ...thread('fixed', comment('ann', { author: ann, content: 'Typo.', ...at(1) })) },
+    { id: 2, ...thread('active', comment('ann', { author: ann, content: 'Why **this**?\nMore.', ...at(2) })),
+      threadContext: { filePath: '/src/Api/Login.cs', rightFileStart: { line: 12 } } },
+    { id: 3, ...thread('active', comment('ann', { author: ann, content: 'Add a test.', ...at(1) }), comment(ME, { author: me, content: 'Done.', ...at(3) })) },
+    { id: 4, properties: { CodeReviewThreadType: { $value: 'VoteUpdate' } }, ...thread('active', comment('ann', { author: ann, commentType: 'system' })) }
+  ];
+  const { groups } = build({ openItems: [item(1001, { state: 'Active', prs: [[API, 501]] })], pullRequests: [pr(501, { threads })] });
+  const [pullRequest] = groups.active[0].pullRequests;
+  assert.equal(pullRequest.commentsToAnswer, 1);
+  assert.deepEqual(pullRequest.threads.map(({ id, isResolved, isToAnswer, lastBy }) => [id, isResolved, isToAnswer, lastBy]), [
+    [3, false, false, 'Ondra'], [2, false, true, 'Ann'], [1, true, false, 'Ann']
+  ]);
+  const [, open] = pullRequest.threads;
+  assert.deepEqual([open.firstLine, open.file, open.startedBy, open.replies], ['Why this?', { path: 'Api/Login.cs', fullPath: '/src/Api/Login.cs', line: 12 }, 'Ann', 0]);
+  assert.match(open.url, /pullrequest\/501\?_a=overview&discussionId=2$/);
+  // The whole conversation, for the page that opens the thread
+  assert.deepEqual(pullRequest.threads[0].comments.map(({ by, at: time, text }) => [by, time, text]), [
+    ['Ann', '2026-01-01T10:00:00Z', 'Add a test.'], ['Ondra', '2026-01-03T10:00:00Z', 'Done.']
+  ]);
 });
 
 test('turn 1: a draft needs publishing, before anything else', () => {
@@ -222,13 +249,13 @@ test('turn 4: required reviewers count first, optional ones only without them, g
   const text = (...reviewers) => pullRequestTurn(pr(1, { reviewers }), ME).text;
   assert.equal(text(reviewer('ann', -5), reviewer('bob', 5), reviewer('cyd'), reviewer('dan', 0, false)), 'Waits for ann, cyd');
   assert.equal(text(reviewer('dan', 0, false), reviewer('team', 0, true, { isContainer: true })), 'Waits for dan');
-  assert.equal(text(reviewer('ann', 10), reviewer('dan', 0, false)), 'Needs you: merge the PR');
-  assert.equal(text(reviewer(ME)), 'Needs you: merge the PR');
+  assert.equal(text(reviewer('ann', 10), reviewer('dan', 0, false)), 'Needs you: complete the PR, it is approved');
+  assert.equal(text(reviewer(ME)), 'Needs you: complete the PR, it is approved');
 });
 
 test('turn 5: an approved PR needs merging unless auto-complete does it', () => {
   const reviewers = [reviewer('ann', 10)];
-  assert.deepEqual(pullRequestTurn(pr(1, { reviewers }), ME), { who: 'you', text: 'Needs you: merge the PR' });
+  assert.deepEqual(pullRequestTurn(pr(1, { reviewers }), ME), { who: 'you', text: 'Needs you: complete the PR, it is approved' });
   assert.deepEqual(pullRequestTurn(pr(1, { reviewers, autoCompleteSetBy: {} }), ME), { who: 'none', text: '' });
 });
 
@@ -276,4 +303,19 @@ test('files of finished tasks are counted, and the branch of a copy wins over it
     { id: 3002, url: 'https://devops.example/Org/My%20Project/_workitems/edit/3002', title: 'Older', onlyRepo: 'Web', repoCopies: 2, otherFiles: 1 },
     { id: 3001, url: 'https://devops.example/Org/My%20Project/_workitems/edit/3001', title: 'Old', onlyRepo: null, repoCopies: 2, otherFiles: 1 }
   ]);
+});
+
+test('the news of a task is the newest comment that somebody else wrote in its PRs', () => {
+  const at = time => ({ publishedDate: `2026-01-03T${time}:00Z` });
+  const threads = [
+    thread('active', comment('ann', { ...at('10:00'), author: { id: 'ann', displayName: 'Ann Surname' } }), comment(ME, at('12:00'))),
+    thread('fixed', comment('bob', { ...at('11:00'), author: { id: 'bob', displayName: 'Bob Surname' } })),
+    { status: 'active', comments: [comment('bot', { ...at('13:00'), commentType: 'system', author: { id: 'bot', displayName: 'Bot' } })] }
+  ];
+  const { groups } = build({
+    openItems: [item(1001, { state: 'Active', prs: [[API, 7]] }), item(1002, { state: 'Active' })],
+    pullRequests: [pr(7, { threads })]
+  });
+  const byKey = Object.fromEntries(groups.active.map(task => [task.key, [task.newsAt, task.newsBy]]));
+  assert.deepEqual(byKey, { 1001: ['2026-01-03T11:00:00Z', 'Bob'], 1002: [null, null] });
 });

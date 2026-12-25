@@ -104,25 +104,25 @@ RefreshList(searchTerm) {
 ; Hotkeys active only when launcher is visible
 #HotIf WinActive("PowerShell Launcher")
 
-Up:: {
-    global lvCtrl
-    row := lvCtrl.GetNext(0, "Focused")
-    if row > 1
-        lvCtrl.Modify(row - 1, "Select Focus")
-}
-
-Down:: {
-    global lvCtrl
-    row := lvCtrl.GetNext(0, "Focused")
-    if row < lvCtrl.GetCount()
-        lvCtrl.Modify(row + 1, "Select Focus")
-}
+Up::MoveSelection(-1)
+Down::MoveSelection(1)
+^k::MoveSelection(-1)
+^j::MoveSelection(1)
 
 Enter:: {
     ExecuteSelected()
 }
 
 #HotIf
+
+MoveSelection(delta) {
+    global lvCtrl
+    row := lvCtrl.GetNext(0, "Focused")
+    newRow := row + delta
+    if (newRow >= 1 && newRow <= lvCtrl.GetCount()) {
+        lvCtrl.Modify(newRow, "Select Focus Vis")
+    }
+}
 
 ExecuteSelected() {
     global lvCtrl, Scripts, myGui, isVisible

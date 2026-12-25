@@ -5,7 +5,7 @@ const { LOOPBACK_HOST, corsOptions, isAllowedRequest, requireLocalAccess } = req
 const { connectPage } = require('./pageConnection');
 const { createSessions } = require('./sessions');
 const { createFolderCheck } = require('./allowedFolders');
-const { MODES } = require('./claudeOptions');
+const { MODES, EFFORTS } = require('./claudeOptions');
 const UserError = require('./userError');
 const { isUuid } = require('./uuid');
 
@@ -19,9 +19,10 @@ const OPEN_SESSIONS_CHECK_MS = 5000;
 const isOptionalText = value => value === undefined || value === null || typeof value === 'string';
 
 async function readNewSession(body, isAllowedFolder) {
-  const { cwd, prompt, additionalDirectories, mode, model, title, clientId } = body || {};
+  const { cwd, prompt, additionalDirectories, mode, model, effort, title, clientId } = body || {};
   if (typeof prompt !== 'string' || !prompt.trim()) throw new UserError('The prompt is empty.');
   if (mode && !MODES.includes(mode)) throw new UserError('This mode is not known.');
+  if (effort && !EFFORTS.includes(effort)) throw new UserError('This effort is not known.');
   if (!isOptionalText(model) || !isOptionalText(title)) throw new UserError('The model and the title must be texts.');
   if (clientId !== undefined && !isUuid(clientId)) throw new UserError('clientId must be a UUID.');
   if (additionalDirectories && !Array.isArray(additionalDirectories)) throw new UserError('additionalDirectories must be a list.');
@@ -29,7 +30,7 @@ async function readNewSession(body, isAllowedFolder) {
     isAllowedFolder(cwd), ...(additionalDirectories || []).map(folder => isAllowedFolder(folder, { isAdditional: true }))
   ]);
   if (areAllowed.includes(false)) throw new UserError('This folder does not belong to a workspace.', 403);
-  return { cwd, prompt, additionalDirectories, mode, model, title, clientId };
+  return { cwd, prompt, additionalDirectories, mode, model, effort, title, clientId };
 }
 
 function createApp({ sessions, isAllowedFolder, log }) {
@@ -45,7 +46,7 @@ function createApp({ sessions, isAllowedFolder, log }) {
   app.get('/sessions/:id/messages', async (req, res, next) => {
     try {
       const { cwd, before } = req.query;
-      if (!sessions.get(req.params.id) && !await isAllowedFolder(cwd)) throw new UserError('This folder does not belong to a workspace.', 403);
+      if (!sessions.get(req.params.id) && !await isAllowedFolder(cwd, { sessionId: req.params.id })) throw new UserError('This folder does not belong to a workspace.', 403);
       const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE);
       res.json(await sessions.open(req.params.id, cwd).readOlderMessages({ before, limit }));
     } catch (error) {
@@ -74,7 +75,8 @@ function createApp({ sessions, isAllowedFolder, log }) {
 // Resolves when the runner listens. `options` are { port, cockpitDir, log } and the ones of createSessions.
 async function startServer({ port, cockpitDir, log, ...sessionOptions }) {
   const sessions = createSessions({ ...sessionOptions, log });
-  const context = { sessions, isAllowedFolder: createFolderCheck(cockpitDir), log };
+  // The transcripts let a session of the Sessions page be opened in its own folder
+  const context = { sessions, isAllowedFolder: createFolderCheck(cockpitDir, { projectsDir: sessionOptions.projectsDir }), log };
   const server = http.createServer(createApp(context));
   await new Promise((resolve, reject) => {
     server.once('error', reject);

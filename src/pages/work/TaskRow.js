@@ -2,11 +2,14 @@ import React, { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ChangeStateDialog from './ChangeStateDialog';
 import DesktopStrip from './DesktopStrip';
+import { NewMark, useNews } from './news';
 import PriorityDialog from './PriorityDialog';
+import { ChatMarks } from './sessionNews';
 import TaskMenu from './TaskMenu';
+import { sessionIdsOf } from './taskSessions';
 import { canChangeTask, useWork } from './WorkActions';
 import { desktopPath } from './workPaths';
-import { describeEffort, describeKey, describeSubtask, findTurn } from './workTexts';
+import { describeEffort, describeKey, describeStateBehind, describeSubtask, findTurn } from './workTexts';
 
 export const ExternalLink = ({ href, title, children }) => (
   href
@@ -24,13 +27,24 @@ export const NamedTitle = ({ repo, title }) => (
   </>
 );
 
-export const StatusLabel = ({ kind, children }) => (
-  <span className={`work-turn work-turn-${kind}`}>{children}</span>
+export const StatusLabel = ({ kind, title, children }) => (
+  <span className={`work-turn work-turn-${kind}`} title={title || undefined}>{children}</span>
 );
 
-export const TurnLabel = ({ turn }) => (
-  turn?.text ? <StatusLabel kind={turn.who}>{turn.text}</StatusLabel> : null
-);
+/** With "to", the label is a link: to the chat of the session in which the user answers. */
+export const TurnLabel = ({ turn, to }) => {
+  if (!turn?.text) return null;
+  if (!to) return <StatusLabel kind={turn.who}>{turn.text}</StatusLabel>;
+  return (
+    <Link
+      className={`work-turn work-turn-${turn.who} work-turn-link`}
+      to={to}
+      title={`Open the Claude session that asks: ${turn.askedIn?.title || 'without a title'}`}
+    >
+      {turn.text}
+    </Link>
+  );
+};
 
 export function describePullRequestState({ isDraft, autoComplete }) {
   if (isDraft) return 'Draft, not published yet';
@@ -75,9 +89,15 @@ export const TaskBrief = ({ task: { items, brief } }) => (
   items.length > 1 ? <JoinedBriefs items={items} /> : <Brief text={brief} />
 );
 
-/** One shortened line with what the newest status says. */
-export const NowLine = ({ task: { status } }) => {
-  if (!status?.now) return null;
+/** One shortened line with what the newest status says. Without one, what happened last in DevOps. */
+export const NowLine = ({ task: { status, lastEvent } }) => {
+  if (!status?.now) {
+    if (!lastEvent) return null;
+    const eventLine = `In DevOps: ${lastEvent.text}`;
+    const title = `${eventLine} (${new Date(lastEvent.at).toLocaleString()})
+No session has reported a status yet.`;
+    return <span className="work-small work-now" title={title}>{eventLine}</span>;
+  }
   const subtask = describeSubtask(status);
   const line = `Now${subtask && `, ${subtask}`}: ${status.now}`;
   return <span className="work-small work-now" title={line}>{line}</span>;
@@ -189,6 +209,26 @@ function describePriorityByHand({ isPrioritySetByHand, priority, rankedPriority 
   return rankedPriority == null ? 'You set this priority' : `You set this priority, Claude gave it ${rankedPriority}`;
 }
 
+/** A session or the user wrote that nothing is left to do for the task (see the check of all tasks). */
+export const isDoneByStatus = task => /^done\b/i.test(task.status?.now || '') && !task.isStatusMaybeOld;
+
+/** Sets the task to Resolved and opens the clean-up of its files. "isStrong" when its status says it is done. */
+export const FinishButton = ({ task, isStrong = false }) => {
+  const { openDialog } = useWork();
+  if (!canChangeTask(task)) return null;
+  return (
+    <button
+      type="button"
+      className={`work-button work-finish ${isStrong ? 'work-finish-strong' : ''}`}
+      title={`Set ${describeKey(task.key)} to Resolved in DevOps, then choose which of its repo copies, branches and folders to delete. You are asked first.`}
+      aria-label={`Finish: ${describeKey(task.key)}`}
+      onClick={() => openDialog(ChangeStateDialog, { shownTask: task, isFinish: true })}
+    >
+      Finish
+    </button>
+  );
+};
+
 const SetActiveButton = ({ task }) => {
   const { openDialog } = useWork();
   return (
@@ -206,9 +246,15 @@ const SetActiveButton = ({ task }) => {
 
 export const TaskRow = ({ task, showEffort, isNotStarted, isFirstInGroup }) => {
   const [isOpen, setIsOpen] = useState(false);
+  const { markSeen } = useNews();
+  const { workspace } = useWork();
+  const turn = findTurn(task);
+  const askingSessionPath = turn?.askedIn && task.desktop && desktopPath(workspace, task.desktop.number, task.key, turn.askedIn.id);
   const explanationId = useId();
   const canStart = isNotStarted && canChangeTask(task);
   const priorityByHand = describePriorityByHand(task);
+  // Its work has started, so "Set active" only brings DevOps up to date
+  const stateBehind = isNotStarted ? describeStateBehind(task) : '';
   return (
     <div className="work-task" data-item={task.key}>
       {canChangePriority(task) && <PriorityButton task={task} isFirstInGroup={isFirstInGroup} />}
@@ -223,15 +269,24 @@ export const TaskRow = ({ task, showEffort, isNotStarted, isFirstInGroup }) => {
             data-item-main=""
             aria-expanded={isOpen}
             aria-controls={isOpen ? explanationId : undefined}
-            onClick={() => setIsOpen(!isOpen)}
+            onClick={() => {
+              if (!isOpen) markSeen(task);
+              setIsOpen(!isOpen);
+            }}
           >
             <NamedTitle repo={task.onlyRepo} title={task.title} />
           </button>
+          <NewMark item={task} />
+          {task.desktop && (
+            <ChatMarks sessionIds={sessionIdsOf(task)} pathTo={id => desktopPath(workspace, task.desktop.number, task.key, id)} />
+          )}
           <NowLine task={task} />
+          {!isNotStarted && isDoneByStatus(task) && <FinishButton task={task} isStrong />}
+          {stateBehind && <div className="work-small">{stateBehind}</div>}
           {priorityByHand && <div className="work-small">{priorityByHand}</div>}
         </div>
         <span className="work-effort">{showEffort && task.effort && `Effort ${task.effort}`}</span>
-        <TurnLabel turn={findTurn(task)} />
+        <TurnLabel turn={turn} to={askingSessionPath} />
         <TaskDesktop task={task} />
         {canStart && <SetActiveButton task={task} />}
       </div>

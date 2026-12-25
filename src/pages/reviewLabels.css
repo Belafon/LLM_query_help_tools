@@ -1,0 +1,89 @@
+/* The labels (`Fixed`, `Needs you`, ...) and callouts of the review reports, see remarkReview.js. Used by the Review
+   Viewer (.markdown-body) and by the parts of a report on the work pages (.report-part). */
+
+.report-part {
+  --c-green: #3fb950;
+  --c-blue: #58a6ff;
+  --c-amber: #d29922;
+  --c-teal: #39c5cf;
+  --c-red: #f85149;
+  --c-purple: #bc8cff;
+  --c-indigo: #8c95ff;
+  --c-gray: #8b949e;
+  --c-slate: #9fb3c8;
+}
+
+/* Labels written as inline code, e.g. `Fixed` */
+
+.badge {
+  --badge: var(--c-gray);
+}
+
+:is(.markdown-body, .report-part) .badge {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--badge) 55%, transparent);
+  background-color: color-mix(in srgb, var(--badge) 18%, transparent);
+  color: color-mix(in srgb, var(--badge) 70%, white);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  vertical-align: 1px;
+  cursor: help;
+}
+
+:is(.markdown-body, .report-part) .badge-outline {
+  background-color: transparent;
+  font-weight: 500;
+}
+
+.badge-green { --badge: var(--c-green); }
+.badge-blue { --badge: var(--c-blue); }
+.badge-amber { --badge: var(--c-amber); }
+.badge-teal { --badge: var(--c-teal); }
+.badge-red { --badge: var(--c-red); }
+.badge-purple { --badge: var(--c-purple); }
+.badge-indigo { --badge: var(--c-indigo); }
+.badge-gray { --badge: var(--c-gray); }
+.badge-slate { --badge: var(--c-slate); }
+
+/* Callouts: > [!NOTE], > [!IMPORTANT], ... */
+
+.callout {
+  --callout: var(--c-blue);
+}
+
+:is(.markdown-body, .report-part) .callout {
+  margin: 14px 0;
+  padding: 10px 16px;
+  border-left: 4px solid var(--callout);
+  border-radius: 0 8px 8px 0;
+  background-color: color-mix(in srgb, var(--callout) 10%, transparent);
+  color: var(--rv-text, inherit);
+}
+
+:is(.markdown-body, .report-part) .callout > :last-child {
+  margin-bottom: 0;
+}
+
+:is(.markdown-body, .report-part) .callout-title {
+  margin: 0 0 4px;
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--callout);
+}
+
+.callout-note { --callout: var(--c-blue); }
+.callout-tip { --callout: var(--c-green); }
+.callout-important { --callout: var(--c-purple); }
+.callout-warning { --callout: var(--c-amber); }
+.callout-caution { --callout: var(--c-red); }
+
+.callout-note .callout-title::before { content: 'ℹ  '; }
+.callout-tip .callout-title::before { content: '✓  '; }
+.callout-important .callout-title::before { content: '❗ '; }
+.callout-warning .callout-title::before { content: '⚠  '; }
+.callout-caution .callout-title::before { content: '⛔ '; }

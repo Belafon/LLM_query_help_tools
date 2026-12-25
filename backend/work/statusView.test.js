@@ -14,10 +14,12 @@ test('a newer event in DevOps replaces only the last line', () => {
     status: {
       subtask: null, subtaskTitle: null, at: at(2), now: 'Coded', last: 'Eva approved PR 7 in Api', lastAt: at(3), lastSource: 'devops', next: 'n', needsYou: '', step: '6 of 10', sessionId: 's'
     },
-    openNeeds: [], isStatusMaybeOld: false, statusCount: 3
+    lastEvent: null, openNeeds: [], isStatusMaybeOld: false, statusCount: 3
   });
   assert.equal(describe([event(1, 'Old'), report(2, 'Coded')]).task.status.last, 'Tests passed');
-  assert.deepEqual(describe([event(1, 'Old')]).task, { status: null, openNeeds: [], isStatusMaybeOld: false, statusCount: 1 });
+  assert.deepEqual(describe([event(1, 'Old'), event(2, 'PR 7 in Api was merged')]).task, {
+    status: null, lastEvent: { text: 'PR 7 in Api was merged', at: at(2) }, openNeeds: [], isStatusMaybeOld: false, statusCount: 2
+  });
 });
 
 test('the task shows the newest status, its own or of a subtask', () => {
@@ -42,10 +44,22 @@ test('what the task and each existing subtask still need is listed, newest first
     report(6, 'n', { subtask: '9', needsYou: 'Of a deleted subtask' })
   ], { subtasks: [{ id: '1', title: 'One' }, { id: '2', title: 'Two' }] });
   assert.deepEqual(task.openNeeds, [
-    { subtask: '1', subtaskTitle: 'One', text: 'Publish the PR', at: at(3) },
-    { subtask: null, subtaskTitle: null, text: 'Choose a colour', at: at(2) }
+    { subtask: '1', subtaskTitle: 'One', text: 'Publish the PR', at: at(3), askedIn: null },
+    { subtask: null, subtaskTitle: null, text: 'Choose a colour', at: at(2), askedIn: null }
   ]);
   assert.deepEqual([...subtasks.values()].map(({ openNeeds }) => openNeeds.map(({ text }) => text)), [['Publish the PR'], []]);
+});
+
+test('a need names the session that asks, when it is one of the task\'s sessions', () => {
+  const sessions = [{ id: 'asks', title: 'Fix the lamp', cwd: 'C:/Demo/App', lastWorkAt: null }, { id: 'other', title: 'Other', cwd: 'C:/Demo/App' }];
+  const { task, subtasks } = describe([
+    report(1, 'n', { subtask: '1', needsYou: 'Answer 2 questions', askedIn: 'asks' }),
+    report(2, 'n', { needsYou: 'Choose', askedIn: 'unknown' })
+  ], { subtasks: [{ id: '1', title: 'One', sessions: ['other'] }], sessions });
+  const asking = { id: 'asks', title: 'Fix the lamp', cwd: 'C:/Demo/App' };
+  assert.deepEqual(task.openNeeds.map(({ askedIn }) => askedIn), [null, asking]);
+  // A subtask finds a session of the whole task, too
+  assert.deepEqual(subtasks.get('1').openNeeds[0].askedIn, asking);
 });
 
 test('the age is measured against the status that is shown', () => {

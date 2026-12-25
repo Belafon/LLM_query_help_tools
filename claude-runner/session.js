@@ -7,9 +7,10 @@ const { createRequests } = require('./requests');
 const { createPromptInput } = require('./promptInput');
 const { transcriptPath, readNewestPage, readTranscriptPage, readFirstRequestTokens } = require('./transcript');
 const { toUsage, toCompactedUsage, cacheMinutesOf } = require('./usage');
-const { buildOptions } = require('./claudeOptions');
+const { buildOptions, DEFAULT_MODEL, defaultEffortOf, withStartEfforts } = require('./claudeOptions');
 const { describeFailedAnswer, describeFailedResult, describeLostProcess, isLoginProblem } = require('./failures');
 const UserError = require('./userError');
+const { replaceBackgroundTasks, addTaskProgress } = require('./backgroundTasks');
 
 const FIRST_PAGE_SIZE = 50;
 const LIVE_MESSAGES_KEPT = 200;
@@ -21,9 +22,12 @@ const NOT_READ = 'Claude ended before it read your prompt, so the prompt was not
 const OPEN_STATE_UNKNOWN = 'Claude did not say whether this session is open in a terminal. Try again.';
 // They would end the process or continue under a new session id that the page does not know
 const IMPOSSIBLE_COMMAND = /^\s*\/(clear|reset|new|exit|quit)\b/;
+// Claude Code runs a command such as /context only at the very start, and gives the text after a space to the model.
+// "/c/Users" is a folder and no command.
+const SPACE_BEFORE_COMMAND = /^\s+(?=\/[\w:-]+(\s|$))/;
 
 // `saved` is the part that survives a restart of the runner:
-// { cwd, additionalDirectories, mode, model, title, isStartedHere, isWorking, isInterrupted, clientIds }
+// { cwd, additionalDirectories, mode, model, effort, title, isStartedHere, isWorking, isInterrupted, clientIds }
 // `services` are { query, listOpenSessions, projectsDir, extraOptions, idleMs, save, log }
 class Session extends EventEmitter {
   constructor(id, saved, services) {
@@ -39,7 +43,7 @@ class Session extends EventEmitter {
     this.isWorking = false;
     this.lastError = null;
     this.waitingPrompts = new Map();
-    this.backgroundTaskCount = 0;
+    this.backgroundTasks = [];
     this.conversation = createConversation({ isLive: true });
     this.usage = null;
     this.isOpenElsewhere = false;
@@ -69,16 +73,26 @@ class Session extends EventEmitter {
     return this.lastError ? 'failed' : 'idle';
   }
 
+  // A session without its own effort follows the settings of Claude Code, like in a terminal. One that was started here
+  // follows the defaults of this app first.
+  get effort() {
+    if (this.saved.effort) return this.saved.effort;
+    const settings = this.services.readEffortSettings();
+    return defaultEffortOf(this.saved.isStartedHere ? withStartEfforts(settings) : settings, this.saved.model || DEFAULT_MODEL);
+  }
+
   describe() {
     const [request] = this.requests.list();
     return {
       state: this.state,
       mode: this.saved.mode,
       model: this.saved.model || null,
+      effort: this.effort,
       waitingFor: request ? request.kind : null,
       lastError: this.lastError,
       queued: [...this.waitingPrompts.values()].filter(prompt => prompt.isQueued).length,
       openElsewhere: this.isOpenElsewhere,
+      backgroundTasks: this.backgroundTasks,
       usage: this.usage
     };
   }
@@ -129,8 +143,9 @@ class Session extends EventEmitter {
 
   // ---------- what the page does ----------
 
-  async prompt({ text, clientId, images = [] }) {
+  async prompt({ text: typed, clientId, images = [] }) {
     if (this.saved.clientIds.includes(clientId)) return;
+    const text = typed.replace(SPACE_BEFORE_COMMAND, '');
     if (IMPOSSIBLE_COMMAND.test(text)) throw new UserError('This command is not possible here. Close this session or start a new one instead.');
     // Noted before anything is awaited, so that a second copy of the prompt cannot pass
     this.saved.clientIds = [...this.saved.clientIds, clientId].slice(-CLIENT_IDS_KEPT);
@@ -171,6 +186,15 @@ class Session extends EventEmitter {
   async setMode(mode) {
     const answer = this.process && await this.process.setPermissionMode(mode);
     this.saved.mode = (answer && answer.mode) || mode;
+    this.services.save();
+    this.changed();
+  }
+
+  // A running Claude uses it from its next answer on, a stopped one when it starts again
+  async setEffort(effort) {
+    // A closing process takes no more settings, and the next one starts with the saved effort
+    if (this.process && !this.isClosing) await this.process.applyFlagSettings({ effortLevel: effort });
+    this.saved.effort = effort;
     this.services.save();
     this.changed();
   }
@@ -248,7 +272,7 @@ class Session extends EventEmitter {
       const canUseTool = (toolName, input, options) => this.requests.ask(toolName, input, options);
       this.process = this.services.query({
         prompt: this.input.prompts,
-        options: { ...buildOptions({ sessionId: this.id, isResumed, session: this.saved, canUseTool }), ...this.services.extraOptions }
+        options: { ...buildOptions({ sessionId: this.id, isResumed, session: this.saved, effort: this.effort, canUseTool }), ...this.services.extraOptions }
       });
     } catch (error) {
       this.isStarting = false;
@@ -279,7 +303,7 @@ class Session extends EventEmitter {
     this.isStarting = false;
     this.isWorking = false;
     this.processEndedAt = Date.now();
-    this.backgroundTaskCount = 0;
+    this.backgroundTasks = [];
     if (isUnexpected) this.lastError = this.lastError || describeLostProcess(problem);
     // Claude never saw these prompts, so the page may send them again
     this.waitingPrompts.forEach((prompt, clientId) => {
@@ -299,7 +323,7 @@ class Session extends EventEmitter {
   updateIdleTimer() {
     // While `processStart` runs, a prompt is on its way
     const isIdle = this.process && !this.processStart && !this.isClosing && !this.isStarting && !this.isWorking
-      && !this.requests.list().length && !this.backgroundTaskCount;
+      && !this.requests.list().length && !this.backgroundTasks.length;
     if (isIdle && this.isOutdated) this.endProcess();
     else if (isIdle && !this.idleTimer) {
       this.idleTimer = setTimeout(() => this.close(), this.services.idleMs);
@@ -387,7 +411,8 @@ class Session extends EventEmitter {
 
   handleSystemMessage(message) {
     if (message.subtype === 'init') this.saved.model = message.model;
-    else if (message.subtype === 'background_tasks_changed') this.backgroundTaskCount = message.tasks.filter(task => !task.ambient).length;
+    else if (message.subtype === 'background_tasks_changed') this.backgroundTasks = replaceBackgroundTasks(this.backgroundTasks, message.tasks, Date.now());
+    else if (message.subtype === 'task_progress') this.backgroundTasks = addTaskProgress(this.backgroundTasks, message);
     else if (message.subtype === 'compact_boundary') this.handleCompaction(message);
     else if (message.subtype !== 'status') return;
     if (message.permissionMode) this.saved.mode = message.permissionMode;

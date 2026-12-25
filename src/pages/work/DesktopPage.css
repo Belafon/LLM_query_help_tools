@@ -170,6 +170,11 @@
   font-size: 13px;
 }
 
+/* With two buttons, both stay at the end */
+.desk-section-head > h2 {
+  margin-right: auto;
+}
+
 .desk-section h2 {
   font-size: 14px;
   font-weight: 600;
@@ -226,8 +231,22 @@
   color: var(--work-strong);
 }
 
-.desk-status > .work-turn {
+.desk-status > .work-turn,
+.desk-status-need > .work-turn {
   font-size: inherit;
+}
+
+/* A "Needs you", and the button that opens the session which asks */
+.desk-status-need {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+}
+
+.desk-status-need > .work-link {
+  flex: none;
+  font-size: 13px;
 }
 
 .desk-status .desk-status-old {
@@ -346,6 +365,11 @@
   max-width: 220px;
 }
 
+/* The comments of the PR, under the whole row */
+.desk-repo-threads {
+  grid-column: 1 / -1;
+}
+
 /* ---------- Sessions ---------- */
 
 .desk-session {
@@ -378,23 +402,16 @@
   color: var(--work-text);
 }
 
-.desk-last-answer {
-  margin-top: 8px;
-  padding: 10px 14px;
-  border-radius: 4px;
-  background: var(--work-panel);
-}
-
-.desk-last-answer p {
-  max-width: 70ch;
-}
-
-.desk-answer-text {
-  white-space: pre-wrap;
-}
-
-.work-page .desk-answer-text + p {
-  margin-top: 8px;
+/* The whole question is in the tooltip */
+.work-page .desk-last-question {
+  display: -webkit-box;
+  max-width: 90ch;
+  margin: 4px 0 2px;
+  overflow: hidden;
+  font-size: 12.5px;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
 }
 
 .desk-session[aria-current='true'] {

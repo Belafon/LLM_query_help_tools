@@ -108,7 +108,8 @@ function toSessionView({ session, linkedBecause }, context) {
     isOpen: session.isOpen,
     isWorking: session.isWorking,
     lastActivityAt: session.lastActivityAt,
-    lastAnswer: session.lastAnswer,
+    lastQuestion: session.lastQuestion,
+    lastQuestionAt: session.lastQuestionAt,
     linkedBecause
   };
 }
@@ -170,8 +171,39 @@ function assignDesktops({ activeTasks, notStartedTasks, desktops, priorities, ta
   const ownDesktops = new Map([...activeTasks, ...notStartedTasks].map(task => [task, findOwnDesktop(task)]));
   activeTasks.filter(task => ownDesktops.get(task)).forEach(task => assignActive(task, ownDesktops.get(task)));
   activeTasks.filter(task => !ownDesktops.get(task)).forEach(task => assignActive(task, findDesktopNextToOthers(task)));
-  notStartedTasks.forEach(task => assigned.set(task.key, ownDesktops.get(task) || findDesktopNextToOthers(task)));
+  // Only a task of its own desktop must start there. The others may start on any desktop.
+  notStartedTasks.forEach(task => {
+    const own = ownDesktops.get(task);
+    assigned.set(task.key, own ? { ...own, isOwn: true } : findDesktopNextToOthers(task));
+  });
   return assigned;
+}
+
+/**
+ * The next task of each desktop, as a map from the desktop's number to { task, reason }. A desktop suggests a task of
+ * its own or one that no other desktop has. Priority comes first: a tie to the desktop only decides between tasks of
+ * the same priority. The desktop with the fewest active tasks chooses first, and no task is suggested twice.
+ */
+function suggestNextTasks({ desktops, activeTasks, notStartedTasks, assigned }) {
+  const countOf = desktop => activeTasks.filter(task => assigned.get(task.key).number === desktop.number).length;
+  const order = [...desktops].sort((a, b) => countOf(a) - countOf(b) || a.number - b.number);
+  const taken = new Set();
+  const suggestions = new Map();
+  for (const desktop of order) {
+    const isHere = task => assigned.get(task.key).number === desktop.number;
+    // Not-started tasks come sorted by priority and effort. One with a PR has started, only DevOps does not say so yet.
+    const candidates = notStartedTasks.filter(task => !taken.has(task.key) && !task.pullRequests?.length
+      && (!assigned.get(task.key).isOwn || isHere(task)));
+    if (!candidates.length) continue;
+    const mostImportant = candidates.filter(task => task.priority === candidates[0].priority);
+    const isFree = task => assigned.get(task.key).isOnlyFreest;
+    const task = mostImportant.find(isHere) || mostImportant.find(isFree) || mostImportant[0];
+    taken.add(task.key);
+    const reason = isHere(task) ? assigned.get(task.key).reason
+      : `${task.priority ? `Priority ${task.priority}. ` : ''}No other task that waits and can start here is more important`;
+    suggestions.set(desktop.number, { task, reason });
+  }
+  return suggestions;
 }
 
 // ---------- the whole answer ----------
@@ -231,19 +263,19 @@ function buildDesktopOverview({ config, groups, priorities, taskSettings, branch
     lastReports
   })]));
   const isOn = (task, desktop) => assigned.get(task.key).number === desktop.number;
+  const suggestions = suggestNextTasks({ desktops, activeTasks, notStartedTasks, assigned });
 
   return {
     assigned,
     statuses: new Map([...statuses].map(([key, { task }]) => [key, task])),
     desktops: desktops.map(desktop => {
-      // Not-started tasks come sorted by priority and effort, and each one has exactly one desktop
-      const next = notStartedTasks.find(task => isOn(task, desktop));
+      const { task: next, reason } = suggestions.get(desktop.number) || {};
       return {
         number: desktop.number,
         tasks: activeTasks
           .filter(task => isOn(task, desktop))
           .map(task => toDesktopTask(task, assigned.get(task.key), links.get(task.key), settingsOf(taskSettings, task.key), statuses.get(task.key), context)),
-        suggestedNext: next ? { key: next.key, title: next.title, onlyRepo: next.onlyRepo, reason: assigned.get(next.key).reason } : null
+        suggestedNext: next ? { key: next.key, title: next.title, onlyRepo: next.onlyRepo, reason } : null
       };
     })
   };

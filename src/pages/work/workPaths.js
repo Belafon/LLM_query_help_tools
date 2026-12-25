@@ -7,6 +7,9 @@ export const DESKTOP_ROUTE = '/w/:workspace/desktop/:number/:side?';
 
 export const workPath = workspace => `/w/${encodeURIComponent(workspace)}/work`;
 
+export const REVIEWS_ROUTE = '/w/:workspace/reviews';
+export const reviewsPath = workspace => `/w/${encodeURIComponent(workspace)}/reviews`;
+
 /** "session" is what the chat column shows, see useOpenChat. */
 export function desktopPath(workspace, number, taskKey, session) {
   const path = `/w/${encodeURIComponent(workspace)}/desktop/${number}`;

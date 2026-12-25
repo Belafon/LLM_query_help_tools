@@ -9,6 +9,7 @@ const path = require('path');
 const os = require('os');
 const { LOOPBACK_HOST, corsOptions, isAllowedRequest, requireLocalAccess } = require('./localAccess');
 const createWorkRouter = require('./work/router');
+const createSessionsRouter = require('./sessions/router');
 const { watchWorkFiles } = require('./work/workChanges');
 
 const app = express();
@@ -121,6 +122,7 @@ function sendToAllPages(message) {
   });
 }
 app.use('/api/work', createWorkRouter({ broadcast: sendToAllPages }));
+app.use('/api/sessions', createSessionsRouter({ broadcast: sendToAllPages }));
 watchWorkFiles({ broadcast: sendToAllPages });
 
 // Endpoint to read files by absolute path
@@ -196,6 +198,47 @@ app.get('/api/reviews', (req, res) => {
   }
 });
 
+// Decisions that Ondřej sent from a report to a Claude session, so the page and the next review round know them
+const DECISIONS_FILE = path.join(REVIEWS_DIR, 'decisions.json');
+
+function readDecisions() {
+  if (!fs.existsSync(DECISIONS_FILE)) return [];
+  const { decisions } = readJsonFileSync(DECISIONS_FILE);
+  return Array.isArray(decisions) ? decisions : [];
+}
+
+app.get('/api/reviews/decisions', (req, res) => {
+  try {
+    res.json({ decisions: readDecisions() });
+  } catch (error) {
+    res.status(500).json({ error: `decisions.json cannot be read: ${error.message}` });
+  }
+});
+
+app.post('/api/reviews/decisions', (req, res) => {
+  const { thread, pr, topic, threadUrl, report, text, sessionId, sessionTitle, cwd, isNewSession, workspace, taskKey, desktop } = req.body || {};
+  const isId = value => Number.isInteger(value) && value > 0;
+  // A question of the report without a thread is known by its PR and its text (`topic`)
+  const hasSubject = isId(thread) || (typeof topic === 'string' && topic.trim());
+  if (!hasSubject || !isId(pr) || typeof text !== 'string' || !text.trim() || typeof sessionId !== 'string' || !sessionId) {
+    return res.status(400).json({ error: 'A decision needs "thread" or "topic", and "pr", "text" and "sessionId".' });
+  }
+  try {
+    const decision = {
+      thread: isId(thread) ? thread : null, pr, ...(!isId(thread) && { topic: topic.trim() }),
+      threadUrl: String(threadUrl || ''), report: String(report || ''), text: text.trim(),
+      sessionId, sessionTitle: String(sessionTitle || ''), cwd: String(cwd || ''), isNewSession: Boolean(isNewSession),
+      workspace: workspace || null, taskKey: taskKey || null, desktop: desktop || null, sentAt: new Date().toISOString()
+    };
+    const decisions = [...readDecisions(), decision];
+    fs.mkdirSync(REVIEWS_DIR, { recursive: true });
+    fs.writeFileSync(DECISIONS_FILE, JSON.stringify({ decisions }, null, 2), 'utf8');
+    res.json({ decision });
+  } catch (error) {
+    res.status(500).json({ error: `The decision was sent, but it could not be saved in decisions.json: ${error.message}` });
+  }
+});
+
 app.get('/api/reviews/:name', (req, res) => {
   const { name } = req.params;
   // Only plain .md file names inside the reviews folder, no path traversal
@@ -219,6 +262,67 @@ app.get('/api/reviews/:name', (req, res) => {
 app.get('/health', (req, res) => {
   res.json({ status: 'ok', message: 'PowerShell Backend Service is running' });
 });
+
+/**
+ * Copies text into the system clipboard (same effect as Ctrl+C over the text).
+ * Windows: Set-Clipboard via a hidden STA PowerShell, reading the text from a temp UTF-8 file
+ * so that any characters/newlines/length survive intact.
+ * Linux/Mac: pipes the text to wl-copy, xclip, xsel or pbcopy (first one available).
+ */
+async function copyTextToClipboard(text) {
+  if (isWindows) {
+    const textPath = path.join(os.tmpdir(), `clipboard_${uuidv4()}.txt`);
+    fs.writeFileSync(textPath, text, 'utf8');
+    const escapedTextPath = textPath.replace(/'/g, "''");
+    try {
+      await new Promise((resolve, reject) => {
+        const psProcess = spawn('powershell.exe', [
+          '-NoProfile',
+          '-NonInteractive',
+          '-ExecutionPolicy', 'Bypass',
+          '-STA',
+          '-Command', `Set-Clipboard -Value ([System.IO.File]::ReadAllText('${escapedTextPath}', [System.Text.Encoding]::UTF8))`
+        ], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+
+        let stderr = '';
+        psProcess.stderr.on('data', chunk => { stderr += chunk.toString(); });
+        psProcess.on('error', reject);
+        psProcess.on('exit', code => {
+          if (code === 0) resolve();
+          else reject(new Error(stderr.trim() || `Set-Clipboard exited with code ${code}`));
+        });
+      });
+    } finally {
+      try { fs.unlinkSync(textPath); } catch (e) {}
+    }
+    return;
+  }
+
+  const candidates = isMac
+    ? [{ cmd: 'pbcopy', args: [] }]
+    : [
+        { cmd: 'wl-copy', args: [] },
+        { cmd: 'xclip', args: ['-selection', 'clipboard'] },
+        { cmd: 'xsel', args: ['--clipboard', '--input'] }
+      ];
+
+  for (const candidate of candidates) {
+    if (!(await checkCommandExists(candidate.cmd))) continue;
+    await new Promise((resolve, reject) => {
+      // xclip/wl-copy fork a child that keeps serving the selection, so wait for 'exit' (not 'close')
+      const proc = spawn(candidate.cmd, candidate.args, { stdio: ['pipe', 'ignore', 'ignore'] });
+      proc.on('error', reject);
+      proc.on('exit', code => {
+        if (code === 0) resolve();
+        else reject(new Error(`${candidate.cmd} exited with code ${code}`));
+      });
+      proc.stdin.end(text, 'utf8');
+    });
+    return;
+  }
+
+  throw new Error('No clipboard tool found. Install wl-clipboard, xclip or xsel.');
+}
 
 // Execute script endpoint (for external tools like AHK)
 app.post('/api/execute', async (req, res) => {
@@ -249,6 +353,17 @@ app.post('/api/execute', async (req, res) => {
       : { cmd: isMac ? 'open' : 'xdg-open', args: [url] };
     spawn(opener.cmd, opener.args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     return res.json({ success: true, message: `Opened ${url}` });
+  }
+
+  if (scriptType === 'clipboard') {
+    try {
+      await copyTextToClipboard(replacePathAliases(scriptContent));
+      console.log(`Copied text of "${scriptName}" to clipboard`);
+      return res.json({ success: true, message: 'Text copied to clipboard' });
+    } catch (error) {
+      console.error('Error copying to clipboard via HTTP:', error);
+      return res.status(500).json({ error: error.message });
+    }
   }
 
   try {
@@ -1160,7 +1275,26 @@ wss.on('connection', (ws) => {
 
 async function handleScriptExecution(ws, data) {
   const sessionId = uuidv4();
-  const { script, scriptName, restoreFocus, runInBackground } = data;
+  const { script, scriptName, restoreFocus, runInBackground, scriptType } = data;
+
+  if (scriptType === 'clipboard') {
+    try {
+      await copyTextToClipboard(replacePathAliases(script || ''));
+      ws.send(JSON.stringify({
+        type: 'execution_complete',
+        sessionId,
+        message: `Text of "${scriptName || 'Unnamed Script'}" copied to clipboard`
+      }));
+    } catch (error) {
+      console.error('Error copying to clipboard:', error);
+      ws.send(JSON.stringify({
+        type: 'error',
+        sessionId,
+        message: `Clipboard error: ${error.message}`
+      }));
+    }
+    return;
+  }
 
   try {
     // Replace path aliases before execution

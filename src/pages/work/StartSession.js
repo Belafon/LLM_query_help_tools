@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import ModePicker from './chat/ModePicker';
+import { defaultEffortOf } from './chat/chatTexts';
+import ModePicker, { EffortPicker } from './chat/ModePicker';
 import { RadioChoice, SelectField, TextField } from './DialogFields';
 import SkillsDialog from './SkillsDialog';
 import { SENDS_TEXT } from './shortcuts/shortcutTexts';
@@ -9,12 +10,13 @@ import { startSession } from './workApi';
 import { describeKey } from './workTexts';
 import './StartSession.css';
 
-const MODELS = [
-  { value: '', label: 'As in your Claude settings' },
-  { value: 'fable', label: 'Fable' },
-  { value: 'opus', label: 'Opus' },
-  { value: 'sonnet', label: 'Sonnet' },
-  { value: 'haiku', label: 'Haiku' },
+// The first one is what the runner uses when the page names no model
+export const MODELS = [
+  { value: 'claude-opus-5-6', label: 'Opus 5.6' },
+  { value: 'claude-opus-5-5', label: 'Opus 5.5' },
+  { value: 'claude-fable-5-2', label: 'Fable 5.2' },
+  { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+  { value: 'claude-haiku-5-5', label: 'Haiku 5.5' },
 ];
 
 const StartHeader = ({ task, onHide }) => (
@@ -111,7 +113,8 @@ const StartSession = ({ task, preset, onTouch, onStarted, onShowStarted, onHide 
   const [wantedSubtask, setWantedSubtask] = useState(preset.subtask);
   const [question] = useState(preset.question?.trim() || '');
   const [mode, setMode] = useState(null);
-  const [model, setModel] = useState('');
+  const [model, setModel] = useState(MODELS[0].value);
+  const [effort, setEffort] = useState(null);
   const [isStarting, setIsStarting] = useState(false);
   const [failure, setFailure] = useState('');
   const isShown = useRef(false);
@@ -151,18 +154,20 @@ const StartSession = ({ task, preset, onTouch, onStarted, onShowStarted, onHide 
     setIsStarting(true);
     setFailure('');
     try {
-      const sessionId = await startSession(workspace, task.key, {
+      const { sessionId, title } = await startSession(workspace, task.key, {
         prompt,
         desktop: info.desktop,
+        choice: choice.id,
         clientId: findClientId(taskName, prompt),
         // The backend knows the settings of the user better than this page
         ...(mode && { mode }),
-        ...(model && { model }),
+        model,
+        ...(effort && { effort }),
         ...(subtask && { subtask }),
       });
       forgetClientId(taskName);
       startPrompt.forgetAllPrompts();
-      const session = { id: sessionId, cwd: info.folder, title: task.title, taskKey: task.key, subtask };
+      const session = { id: sessionId, cwd: info.folder, title: title || task.title, taskKey: task.key, subtask };
       onStarted(session);
       if (isShown.current) onShowStarted(session);
     } catch (error) {
@@ -195,6 +200,7 @@ const StartSession = ({ task, preset, onTouch, onStarted, onShowStarted, onHide 
           <div className="start-settings" inert={isStarting}>
             <ModePicker mode={mode || info.mode} onChange={setMode} />
             <SelectField label="Model" options={MODELS} value={model} onChange={setModel} />
+            <EffortPicker effort={effort || defaultEffortOf(info.efforts, model)} onChange={setEffort} />
           </div>
           <button
             type="button"

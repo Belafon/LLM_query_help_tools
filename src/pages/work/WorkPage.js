@@ -1,8 +1,11 @@
 import React, { useId } from 'react';
 import { useParams } from 'react-router-dom';
 import CleanupDialog from './CleanupDialog';
+import { NewsContext, useSeenNews } from './news';
 import { ProblemNote, RefreshButton } from './LoadStatus';
 import RankTasks from './RankTasks';
+import { SessionNewsProvider } from './sessionNews';
+import { TaskCheckButton, TaskCheckChat, useCheckChat } from './TaskCheck';
 import { canChangePriority, NamedTitle, PullRequestRow, TaskLink, TaskRow } from './TaskRow';
 import useCurrentTime from './useCurrentTime';
 import useStoredFlags from './useStoredFlags';
@@ -169,37 +172,54 @@ const TaskGroups = ({ groups, storageKey }) => {
   );
 };
 
+// The tasks that can have news in their PRs
+const tasksOf = groups => (groups ? [groups.active, groups.notStarted, groups.waiting, groups.parked].flatMap(tasks => tasks || []) : null);
+
 const WorkspaceWork = ({ workspace }) => {
   const { data, failure, isRefreshing, refresh, reload } = useWorkData(workspace, 'tasks');
+  const news = useSeenNews(workspace, 'tasks', tasksOf(data?.groups));
   const now = useCurrentTime();
   const age = data && describeAge(data.fetchedAt, now);
   const activeCounts = data && countActiveByDesktop(data.groups.active);
+  const [checkChat, setCheckChat] = useCheckChat(workspace);
 
   return (
-    <WorkActions workspace={workspace} reload={reload} activeCounts={activeCounts}>
+    <WorkActions workspace={workspace} reload={reload} activeCounts={activeCounts} className={checkChat ? 'work-page-split' : ''}>
       <WorkTabs workspace={workspace} activeCounts={activeCounts} />
-      <div className="work-content" data-part="workList">
-        <header className="work-headline">
-          <h1>My work</h1>
-          {data && (
-            <span className="work-muted" title={`Read from DevOps on ${new Date(data.fetchedAt).toLocaleString()}`}>
-              {countOf(data.openTaskCount, 'open task')} in {data.workspace?.name || workspace}, read from DevOps {age}
-            </span>
-          )}
-          <span className="work-headline-end">
-            {data?.ranking && <RankTasks toRank={data.ranking.toRank} />}
-            {data && !data.ranking && data.withoutPriorityCount > 0 && (
-              <span className="work-muted">
-                {countOf(data.withoutPriorityCount, 'task has', 'tasks have')} no priority yet
+      <div className="work-split">
+        <div className="work-content" data-part="workList">
+          <div className="work-list">
+            <header className="work-headline">
+              <h1>My work</h1>
+              {data && (
+                <span className="work-muted" title={`Read from DevOps on ${new Date(data.fetchedAt).toLocaleString()}`}>
+                  {countOf(data.openTaskCount, 'open task')} in {data.workspace?.name || workspace}, read from DevOps {age}
+                </span>
+              )}
+              <span className="work-headline-end">
+                {data?.ranking && <RankTasks toRank={data.ranking.toRank} />}
+                {data && !data.ranking && data.withoutPriorityCount > 0 && (
+                  <span className="work-muted">
+                    {countOf(data.withoutPriorityCount, 'task has', 'tasks have')} no priority yet
+                  </span>
+                )}
+                {data?.groups.active.length > 0 && <TaskCheckButton onOpenChat={setCheckChat} />}
+                <RefreshButton isRefreshing={isRefreshing} onRefresh={refresh} />
               </span>
-            )}
-            <RefreshButton isRefreshing={isRefreshing} onRefresh={refresh} />
-          </span>
-        </header>
+            </header>
 
-        <ProblemNote problem={failure || data?.problem} age={age} />
-        {!data && !failure && <p className="work-muted" role="status">Reading your tasks from DevOps…</p>}
-        {data && <TaskGroups groups={data.groups} storageKey={`work-page-open-folds:${workspace}`} />}
+            <ProblemNote problem={failure || data?.problem} age={age} />
+            {!data && !failure && <p className="work-muted" role="status">Reading your tasks from DevOps…</p>}
+            {data && (
+              <NewsContext.Provider value={news}>
+                <SessionNewsProvider workspace={workspace}>
+                  <TaskGroups groups={data.groups} storageKey={`work-page-open-folds:${workspace}`} />
+                </SessionNewsProvider>
+              </NewsContext.Provider>
+            )}
+          </div>
+        </div>
+        {checkChat && <TaskCheckChat session={checkChat} onClose={() => setCheckChat(null)} />}
       </div>
     </WorkActions>
   );

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const { createFinishedTask, createWorld, commitFile, exists, git, only, outcomes, write } = require('./cleanupTestRepos');
-const { listPrograms, mentionsFolder } = require('./cleanupUsage');
+const { listPrograms, readPsLines, mentionsFolder } = require('./cleanupUsage');
 
 // ---------- files ----------
 
@@ -148,4 +148,13 @@ test('the list of programs finds a real one by its command line', async t => {
   assert.equal(mentionsFolder('bash -c "cd /h/wt/4001-api && npm start"', 'H:/wt/4001-api'), true);
   assert.equal(mentionsFolder('H:\\\\wt\\\\4001-api\\\\x', 'H:/wt/4001-api'), true);
   assert.equal(mentionsFolder('H:\\wt\\4001-api.log H:/wt/4001-api-run', 'H:/wt/4001-api'), false);
+});
+
+test('on Linux and macOS the list of programs comes from ps', () => {
+  const output = '    1     0 /sbin/init splash\n 4711  4700 /usr/bin/git -C /home/me/wt/4001-api status\n\n';
+  assert.deepEqual(readPsLines(output), [
+    { id: 1, parentId: 0, name: 'init', text: '/sbin/init splash' },
+    { id: 4711, parentId: 4700, name: 'git', text: '/usr/bin/git -C /home/me/wt/4001-api status' }
+  ]);
+  assert.equal(mentionsFolder(readPsLines(output)[1].text, '/home/me/wt/4001-api'), true);
 });

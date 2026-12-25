@@ -1,19 +1,24 @@
 import findNeighbour from './findNeighbour';
+import { remainingScroll, scrollIntoViewSmoothly, scrollSmoothly } from './smoothScroll';
 import { isTextField } from './textField';
 
 /*
  * How the components describe a page:
  *   data-part="name"     a part of the page. One part can consist of several elements.
- *   data-part-start      where the focus goes when the user comes into this part for the first time
+ *   data-part-start      where the focus goes when the user comes into this part for the first time. On an element
+ *                        around controls, for example the newest answer of Claude, its first control.
  *   data-starts-at-end   the same for a list whose last entry is the interesting one
  *   data-item="key"      controls that belong together, J and K go over them in one step. With a key the focus finds
  *                        the item again after it moved to another place of the page.
  *   data-item-main       the control of an item that J and K go to, otherwise its first one
+ *   data-item-toggle     a button of the item that H and L press to close and open it, for an item whose main
+ *                        control does something else, such as a folder of a tree that opens with its name
  *   data-scrolls         J and K scroll a long item in here to its end before they go on
  *   data-menu            an open menu together with its button
  */
 const CONTROLS = 'a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, [data-item][tabindex]';
-const FIRST_PARTS = ['workList', 'taskList', 'task', 'sessions', 'chat', 'newSession'];
+// "sessionTree" and "folder" are the parts of the Sessions page, which has none of the others
+const FIRST_PARTS = ['workList', 'taskList', 'sessionTree', 'task', 'folder', 'sessions', 'chat', 'newSession'];
 const STEPS = { left: -1, down: 1, up: -1, right: 1 };
 
 const isReachable = element => element.checkVisibility({ visibilityProperty: true }) && !element.closest('[inert]');
@@ -30,13 +35,13 @@ function mainControlOf(item, controls) {
 
 function focusOn(control) {
   control.focus({ preventScroll: true, focusVisible: true });
-  control.scrollIntoView({ block: 'nearest' });
+  scrollIntoViewSmoothly(control);
 }
 
 /** Prefers an item, because buttons above a list, for example "Refresh", are not what the user comes for. */
 function findStart(controls) {
   const firstItem = controls.map(control => control.closest('[data-item]')).find(Boolean);
-  return controls.find(control => 'partStart' in control.dataset)
+  return controls.find(control => control.closest('[data-part-start]'))
     || controls.find(control => control.hasAttribute('aria-current'))
     || controls.findLast(control => control.closest('[data-starts-at-end]'))
     || (firstItem && mainControlOf(firstItem, controls))
@@ -45,16 +50,17 @@ function findStart(controls) {
 
 // ---------- inside of a part ----------
 
-/** Returns false when the item is visible to its end already. */
+/** Returns false when the item is visible to its end already, also once a smooth scroll that still runs ends. */
 function scrollWithin(item, step) {
   const frame = item.closest('[data-scrolls]');
   if (!frame) return false;
   const [shown, whole] = [frame.getBoundingClientRect(), item.getBoundingClientRect()];
-  const above = item === frame ? frame.scrollTop : shown.top - whole.top;
-  const below = item === frame ? frame.scrollHeight - frame.clientHeight - frame.scrollTop : whole.bottom - shown.bottom;
+  const remaining = remainingScroll(frame);
+  const above = (item === frame ? frame.scrollTop : shown.top - whole.top) + remaining;
+  const below = (item === frame ? frame.scrollHeight - frame.clientHeight - frame.scrollTop : whole.bottom - shown.bottom) - remaining;
   const hidden = step > 0 ? below : above;
   if (hidden <= 1) return false;
-  frame.scrollBy({ top: step * Math.min(hidden, frame.clientHeight * 0.8) });
+  scrollSmoothly(frame, step * Math.min(hidden, frame.clientHeight * 0.8));
   return true;
 }
 
@@ -92,9 +98,10 @@ function chooseOption(select, step) {
 
 function moveSideways(active, controls, step) {
   const isMain = mainControlOf(itemOf(active), controls) === active;
-  const canToggle = active.getAttribute('aria-expanded') === (step > 0 ? 'false' : 'true');
+  const toggle = (isMain && active.closest('[data-item]')?.querySelector('[data-item-toggle]')) || active;
+  const canToggle = toggle.getAttribute('aria-expanded') === (step > 0 ? 'false' : 'true');
   const next = controls.includes(active) && controls[controls.indexOf(active) + step];
-  if (isMain && canToggle) active.click();
+  if (isMain && canToggle) toggle.click();
   else if (active.tagName === 'SELECT') chooseOption(active, step);
   else if (next && isNextToEachOther(active, next, step)) focusOn(next);
 }

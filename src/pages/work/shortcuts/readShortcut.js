@@ -16,6 +16,8 @@ export default function readShortcut(event, isInTextField) {
   if (ctrlKey && isInTextField && direction) return { action: shiftKey ? 'selectText' : 'moveTextCursor', direction };
   if (ctrlKey && shiftKey) return null;
   if (ctrlKey && code === 'Quote') return { action: 'press' };
+  // The usual key for sending what one wrote, also in a text field where Enter makes a new line
+  if (ctrlKey && isInTextField && key === 'Enter') return { action: 'press' };
   if (ctrlKey && isInTextField && code === 'Semicolon') return { action: 'deleteBefore' };
   if (isInTextField) return null;
   if (!ctrlKey && (key === '?' || (shiftKey && code === 'Slash'))) return { action: 'showAll' };

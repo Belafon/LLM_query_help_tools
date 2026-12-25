@@ -74,4 +74,4 @@ async function readCopyStates(copies) {
   return new Map(await Promise.all(copies.map(async copy => [copy.path, await readCopyState(copy)])));
 }
 
-module.exports = { readCopyStates, parseStatus, describeState, UNREADABLE };
+module.exports = { readCopyStates, parseStatus, describeState, UNREADABLE, runGit };

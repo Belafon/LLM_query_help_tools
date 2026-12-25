@@ -3,6 +3,7 @@ const KEYS = {
   selectText: 'Ctrl+Shift+H J K L',
   deleteBefore: 'Ctrl+;',
   press: "Ctrl+'",
+  send: 'Ctrl+Enter',
   items: 'J K',
   sideways: 'H L',
   parts: 'Alt+H J K L',
@@ -20,7 +21,7 @@ export const SHORTCUT_GROUPS = [
       { keys: KEYS.moveTextCursor, text: 'Move the text cursor left, down, up, right' },
       { keys: KEYS.selectText, text: 'Move the text cursor and select the text on the way' },
       { keys: KEYS.deleteBefore, text: 'Delete the character before the text cursor' },
-      { keys: KEYS.press, text: 'Send the prompt, or confirm the dialog' },
+      { keys: `${KEYS.send} or ${KEYS.press}`, text: 'Send the prompt, start Claude, or confirm the dialog' },
     ],
   },
   {
@@ -44,8 +45,8 @@ export const SHORTCUT_GROUPS = [
 ];
 
 /** For the button that sends a text: the shortcut finds it, and its tooltip names the shortcut. */
-export const SENDS_TEXT = { 'data-sends-text': '', title: `Shortcut while you write: ${KEYS.press}` };
-export const SEND_KEYS = KEYS.press;
+export const SENDS_TEXT = { 'data-sends-text': '', title: `Shortcut while you write: ${KEYS.send}` };
+export const SEND_KEYS = KEYS.send;
 export const SHOW_ALL_KEYS = KEYS.showAll;
 
 // ---------- hints ----------
@@ -61,6 +62,10 @@ const PART_NAMES = {
   question: 'the question of Claude',
   prompt: 'the prompt box',
   message: 'the message at the bottom',
+  // The Sessions page
+  top: 'the search at the top',
+  sessionTree: 'the folders',
+  folder: 'the folder',
 };
 
 const DIRECTION_LETTERS = { left: 'H', down: 'J', up: 'K', right: 'L' };
@@ -68,6 +73,8 @@ const DIRECTION_LETTERS = { left: 'H', down: 'J', up: 'K', right: 'L' };
 const items = text => ({ keys: KEYS.items, text: `next, previous ${text}` });
 const details = text => ({ keys: 'L H', text });
 const press = text => ({ keys: KEYS.press, text });
+// In a text field
+const send = text => ({ keys: KEYS.send, text });
 const PRESS_BUTTON = press('press the button');
 const CLOSE = { keys: KEYS.close, text: 'close' };
 const SHOW_ALL = { keys: KEYS.showAll, text: 'all shortcuts' };
@@ -81,12 +88,14 @@ const PART_HINTS = {
   sessions: [items('session'), { keys: KEYS.sideways, text: 'its other buttons' }, PRESS_BUTTON],
   chat: [items('message'), details('show, hide the details of a step')],
   newSession: [items('field'), press('choose or press')],
+  sessionTree: [items('folder'), details('unfold, fold'), press('show its sessions')],
+  folder: [items('session or button'), { keys: KEYS.sideways, text: 'its other buttons' }, press('open or press')],
 };
 
 const WRITING_HINTS = {
-  prompt: press('send the prompt'),
-  newSession: press('start Claude'),
-  question: press('send to Claude'),
+  prompt: send('send the prompt'),
+  newSession: send('start Claude'),
+  question: send('send to Claude'),
 };
 
 function findItemHints(part, control) {
@@ -96,7 +105,7 @@ function findItemHints(part, control) {
 }
 
 function describeDialogHints(control) {
-  if (control === 'text') return [press('confirm'), { keys: 'Alt+J K', text: 'next, previous field' }, CLOSE];
+  if (control === 'text') return [send('confirm'), { keys: 'Alt+J K', text: 'next, previous field' }, CLOSE];
   return [items('field'), press('choose or press'), CLOSE];
 }
 
@@ -120,6 +129,6 @@ export function describeHints({ place, part, control, neighbours }) {
   if (place === 'none') return part ? [{ keys: 'J', text: `go to ${PART_NAMES[part]}` }, SHOW_ALL] : [SHOW_ALL];
 
   const partHints = describePartHints(neighbours);
-  if (control === 'text') return [WRITING_HINTS[part] || press('send'), ...partHints, MOVE_TEXT_CURSOR];
+  if (control === 'text') return [WRITING_HINTS[part] || send('send'), ...partHints, MOVE_TEXT_CURSOR];
   return [...findItemHints(part, control), ...partHints, SHOW_ALL];
 }

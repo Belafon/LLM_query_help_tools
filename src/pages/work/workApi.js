@@ -10,7 +10,7 @@ const WINDOWS_TIMEOUT_MS = 2 * 60 * 1000;
 const TOO_OLD = 'The running backend is too old for this action. Restart the backend, then try again.';
 
 // An answer without its main field comes from another version of the backend.
-const MAIN_FIELDS = { tasks: 'groups', desktops: 'desktops' };
+const MAIN_FIELDS = { tasks: 'groups', desktops: 'desktops', reviews: 'changes' };
 
 const addressOf = (workspace, ...parts) => (
   [`${BACKEND_URL}/api/work`, ...[workspace, ...parts].map(encodeURIComponent)].join('/')
@@ -54,7 +54,7 @@ export async function fetchProjects(signal) {
   return response.ok ? (await response.json()).workspaces : [];
 }
 
-/** Returns one part ("tasks" or "desktops"), or throws an Error whose message can be shown to the user as it is. */
+/** Returns one part ("tasks", "desktops" or "reviews"), or throws an Error whose message can be shown to the user as it is. */
 export async function fetchWorkData(workspace, part, { skipCache, signal } = {}) {
   const response = await fetchFromBackend(
     `${addressOf(workspace, part)}${skipCache ? '?refresh=1' : ''}`,
@@ -83,6 +83,12 @@ async function fetchSmallPart(address, whatFailed) {
     throw new Error(answer?.error ? asSentence(answer.error) : `${whatFailed} The backend window shows the reason (error ${response.status}).`);
   }
   return answer;
+}
+
+/** What each recent chat does right now: { [session id]: { state, at, title } }. */
+export async function fetchSessionStates(workspace) {
+  const answer = await fetchSmallPart(addressOf(workspace, 'session-states'), 'The states of the chats could not be loaded.');
+  return answer.sessions || {};
 }
 
 /** Newest first. */
@@ -180,7 +186,79 @@ export async function startSession(workspace, key, start) {
     'POST', addressOf(workspace, 'tasks', key, 'sessions'), start, 'press Start Claude again, this cannot start the session twice',
   );
   if (!answer?.sessionId) throw new Error('The backend did not say which session it started. Press Refresh and look for it in the list of sessions.');
-  return answer.sessionId;
+  // An older backend does not say the title
+  return { sessionId: answer.sessionId, title: answer.title || null };
+}
+
+/** What a session that checks all active tasks would get: { prompt, taskCount, desktop, folder, mode, efforts, lastCheck }. */
+export const fetchTaskCheck = workspace => (
+  fetchSmallPart(addressOf(workspace, 'task-check'), 'The prompt for the check of all tasks could not be prepared.')
+);
+
+/** Starts the session that checks all active tasks. Returns { sessionId, cwd, title }. The same clientId starts it once. */
+// The backend first reads the facts of all active tasks, which can take a while
+const CHECK_START_TIMEOUT_MS = 2 * 60 * 1000;
+
+export async function startTaskCheck(workspace, start) {
+  const answer = await sendChange(
+    'POST', addressOf(workspace, 'task-check'), start, 'press Start Claude again, this cannot start the session twice', CHECK_START_TIMEOUT_MS,
+  );
+  if (!answer?.sessionId) throw new Error('The backend did not say which session it started. Open this dialog again: it offers the last check.');
+  return answer;
+}
+
+/** Lets Claude write the missing texts of the Reviews page, in the background. Returns { isRunning, problem }. */
+export const startExplaining = workspace => sendChange('POST', addressOf(workspace, 'reviews', 'explain'), {}, 'reload the page');
+
+/** Starts a session that reviews the PRs of one change together. Returns { sessionId, cwd, title }. */
+export async function startReviewSession(workspace, pullRequestIds, title) {
+  const answer = await sendChange(
+    'POST',
+    addressOf(workspace, 'reviews', 'sessions'),
+    { pullRequestIds, title, clientId: crypto.randomUUID() },
+    'press Refresh and look for the session in the list before you try again',
+  );
+  if (!answer?.sessionId) throw new Error('The backend did not say which session it started. Press Refresh and look for it in the list of sessions.');
+  return answer;
+}
+
+/**
+ * Starts a session that checks the answers to the user's comments in these PRs against the code, and resolves the
+ * comments that are fixed. Returns { sessionId, cwd, title }.
+ */
+export async function startAnswerCheck(workspace, pullRequestIds, title) {
+  const answer = await sendChange(
+    'POST',
+    addressOf(workspace, 'reviews', 'answer-checks'),
+    { pullRequestIds, title, clientId: crypto.randomUUID() },
+    'press Refresh and look for the session in the list before you try again',
+  );
+  if (!answer?.sessionId) throw new Error('The backend did not say which session it started. Press Refresh and look for it in the list of sessions.');
+  return answer;
+}
+
+/** Starts a session that only finds out whether a PR of the task can be merged. Returns { sessionId, cwd, title }. */
+export async function checkMerge(workspace, key, pullRequestId) {
+  const answer = await sendChange(
+    'POST',
+    addressOf(workspace, 'tasks', key, 'merge-check'),
+    { pullRequestId, clientId: crypto.randomUUID() },
+    'press Refresh and look for the session in the list before you try again',
+  );
+  if (!answer?.sessionId) throw new Error('The backend did not say which session it started. Press Refresh and look for it in the list of sessions.');
+  return answer;
+}
+
+/** Starts a session that goes through the comments of the user's own PR that wait for an answer. */
+export async function fixComments(workspace, key, pullRequestId) {
+  const answer = await sendChange(
+    'POST',
+    addressOf(workspace, 'tasks', key, 'comment-fix'),
+    { pullRequestId, clientId: crypto.randomUUID() },
+    'press Refresh and look for the session in the list before you try again',
+  );
+  if (!answer?.sessionId) throw new Error('The backend did not say which session it started. Press Refresh and look for it in the list of sessions.');
+  return answer;
 }
 
 /**

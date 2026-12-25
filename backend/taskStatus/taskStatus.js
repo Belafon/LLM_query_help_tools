@@ -1,20 +1,25 @@
 // The command task-status: Claude reports what it does. See messages.js for how Claude is told to call it.
-//   --now .. --next .. [--last ..] [--needs-you ..] [--step ..] [--subtask <id>] [--replace]   report a status
+//   --now .. --next .. [--last ..] [--needs-you ..] [--step ..] [--subtask <id>] [--asked-in <session id>] [--replace]
+//                                  report a status. --asked-in names the session that waits for the user's answer, when
+//                                  it is not this one. --stdin takes the same fields as JSON, or a list of statuses, each
+//                                  with its "task", which are saved together or not at all.
 //   --split                        save the subtasks: {"reason":"","subtasks":[{"title":"","brief":"","branches":[]}]} on stdin
 //   --not-split-reason ".."        say why the task has no subtasks
 //   --unlink <task>                this session does not work on the task
-// Always with --session <id>, and with --task <number> when the session is not linked to exactly one task.
+// With --session <id>, which a command of a Claude session may leave out, and with --task <number> when the session is not
+// linked to exactly one task.
 const fs = require('fs');
 const { parseArgs } = require('util');
 const { listWorkspaces, containsAnyFolder, readTasks, findTask } = require('./workspaces');
-const { linkSession, unlinkSession, findLinkedTasks, isLinkedByHand } = require('./sessionLinks');
+const { linkSession, unlinkSession, findLinkedTasks, isLinkedByHand, isCheckSession } = require('./sessionLinks');
 const { TEXT_FIELDS, toStatusTexts, findTextProblems, appendStatus, readHistory, listReportedSubtasks } = require('./statusHistory');
 const { savedStatus, savedSplit } = require('./messages');
 const { subtasksOf, subtaskId, findSubtask } = require('../work/taskKeys');
 const { InputError, changeTaskSettings, changeSplit, changeNotSplitReason } = require('../work/taskSettings');
 
 const CAN_REPLACE_FOR_MS = 2 * 60 * 1000;
-const FIELDS = ['session', 'task', 'subtask', ...TEXT_FIELDS, 'replace'];
+const FIELDS = ['session', 'task', 'subtask', ...TEXT_FIELDS, 'askedIn', 'replace'];
+const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // ---------- input ----------
 
@@ -23,11 +28,11 @@ function readArguments() {
   const flag = { type: 'boolean' };
   try {
     const { values } = parseArgs({ options: {
-      session: text, task: text, subtask: text, now: text, last: text, next: text, 'needs-you': text, step: text, replace: flag, stdin: flag,
-      split: flag, 'not-split-reason': text, unlink: text
+      session: text, task: text, subtask: text, now: text, last: text, next: text, 'needs-you': text, step: text, 'asked-in': text,
+      replace: flag, stdin: flag, split: flag, 'not-split-reason': text, unlink: text
     } });
-    const { 'needs-you': needsYou, ...others } = values;
-    return needsYou === undefined ? others : { ...others, needsYou };
+    const { 'needs-you': needsYou, 'asked-in': askedIn, ...others } = values;
+    return { ...others, ...(needsYou !== undefined && { needsYou }), ...(askedIn !== undefined && { askedIn }) };
   } catch (error) {
     throw new InputError(`${error.message}\nIf a text contains quotes, the shell may have split it. Pipe the fields as JSON to --stdin instead.`);
   }
@@ -41,11 +46,24 @@ function readStandardInput() {
   }
 }
 
-function readStatusFields() {
-  const fields = readStandardInput();
+function checkKnownFields(fields, where = '') {
   const unknown = Object.keys(fields).filter(name => !FIELDS.includes(name));
-  if (unknown.length) throw new InputError(`Unknown fields on stdin: ${unknown.join(', ')}. Known: ${FIELDS.join(', ')}.`);
-  return fields;
+  if (unknown.length) throw new InputError(`Unknown fields on stdin${where}: ${unknown.join(', ')}. Known: ${FIELDS.join(', ')}.`);
+}
+
+// One status, or a list of them
+function readStatusFields() {
+  const input = readStandardInput();
+  if (!Array.isArray(input)) {
+    checkKnownFields(input);
+    return input;
+  }
+  if (!input.length) throw new InputError('The list on stdin is empty. Nothing was saved.');
+  input.forEach((fields, index) => {
+    if (!fields || typeof fields !== 'object' || Array.isArray(fields)) throw new InputError(`Status ${index + 1} on stdin is not an object. Nothing was saved.`);
+    checkKnownFields(fields, ` in status ${index + 1}`);
+  });
+  return input;
 }
 
 // ---------- which task ----------
@@ -89,11 +107,14 @@ function reportStatus(fields, { workspace, task }) {
   checkSubtask(task, subtask);
 
   const replaced = fields.replace ? findReplaceable(workspace, task, fields.session, subtask) : null;
+  const isCheck = isCheckSession(workspace, fields.session);
+  // What a working session needs from the user, the user answers in that session. A check only reports what others need.
+  const askedIn = fields.askedIn || (texts.needsYou && !isCheck ? fields.session : null);
   const entry = {
     at: new Date().toISOString(), sessionId: fields.session, subtask, source: 'claude',
-    ...texts, ...(replaced ? { replaces: replaced.at } : {})
+    ...texts, ...(askedIn ? { askedIn } : {}), ...(replaced ? { replaces: replaced.at } : {})
   };
-  if (fields.task) linkSession(workspace, fields.session, task.key);
+  if (fields.task && !isCheck) linkSession(workspace, fields.session, task.key);
   appendStatus(workspace, task.key, entry);
   return `${fields.replace && !replaced ? 'There was no status of this session from the last 2 minutes, so this is a new one.\n' : ''}${savedStatus(task, entry)}`;
 }
@@ -117,23 +138,67 @@ function unlink(sessionId, { workspace, task }) {
 
 // ---------- the command ----------
 
-function checkFields(fields, isStatus) {
+function findFieldProblems(fields, isStatus) {
   const problems = isStatus ? findTextProblems(toStatusTexts(fields), ['now', 'next']) : [];
+  if (isStatus && fields.askedIn && !SESSION_ID.test(String(fields.askedIn))) {
+    problems.push(`"askedIn" must be the id of a Claude session, the name of its transcript without .jsonl. "${fields.askedIn}" is not one.`);
+  }
+  return problems;
+}
+
+function checkFields(fields, isStatus) {
+  const problems = findFieldProblems(fields, isStatus);
   if (!fields.session) problems.unshift('"session" is missing. It is the id of this Claude session.');
   if (problems.length) throw new InputError(problems.join('\n'));
+}
+
+function listPlaces(sessionId) {
+  return listWorkspaces().map(workspace => {
+    const tasks = readTasks(workspace);
+    return { workspace, tasks, linkedTasks: findLinkedTasks(workspace, tasks, sessionId) };
+  });
+}
+
+// A list on stdin, for example of a session that checks all tasks. Every status is checked before the first one is saved.
+function reportStatuses(list, session) {
+  if (!session) throw new InputError('"session" is missing. It is the id of this Claude session.');
+  const places = listPlaces(session);
+  const problems = [];
+  const found = list.map((fields, index) => {
+    const name = `Status ${index + 1}${fields.task ? ` (task ${fields.task})` : ''}`;
+    const own = findFieldProblems(fields, true);
+    if (!fields.task) own.unshift('"task" is missing. Each status of a list names its task.');
+    try {
+      const place = fields.task ? findNamedTask(places, String(fields.task)) : null;
+      if (place) checkSubtask(place.task, fields.subtask ? String(fields.subtask) : null);
+      if (!own.length) return place;
+    } catch (error) {
+      if (!(error instanceof InputError)) throw error;
+      own.push(error.message.replace(/ Nothing was saved\./, ''));
+    }
+    problems.push(`${name}: ${own.join(' ')}`);
+    return null;
+  });
+  if (problems.length) throw new InputError(`Nothing was saved.\n${problems.join('\n')}`);
+  const saved = list.map((fields, index) => {
+    reportStatus({ ...fields, task: String(fields.task), session }, found[index]);
+    return `${found[index].task.key}${fields.subtask ? `, subtask ${fields.subtask}` : ''}`;
+  });
+  return `Saved ${saved.length} status${saved.length === 1 ? '' : 'es'}: ${saved.join('; ')}.`;
 }
 
 function main() {
   const options = readArguments();
   const notSplitReason = options['not-split-reason'];
   const isStatus = !options.split && !options.unlink && notSplitReason === undefined;
-  const fields = { ...(options.stdin && isStatus ? readStatusFields() : {}), ...options };
+  const input = options.stdin && isStatus ? readStatusFields() : {};
+  // Claude Code gives every command of a session the id of that session
+  if (Array.isArray(input)) return reportStatuses(input, options.session || process.env.CLAUDE_CODE_SESSION_ID);
+  const fields = { ...input, ...options };
+  fields.session = fields.session || process.env.CLAUDE_CODE_SESSION_ID;
   checkFields(fields, isStatus);
 
-  const places = listWorkspaces().map(workspace => {
-    const tasks = readTasks(workspace);
-    return { workspace, tasks, linkedTasks: findLinkedTasks(workspace, tasks, fields.session) };
-  });
+  const places = listPlaces(fields.session);
   const taskName = fields.unlink || fields.task;
   const place = taskName ? findNamedTask(places, taskName) : findLinkedTask(places);
 

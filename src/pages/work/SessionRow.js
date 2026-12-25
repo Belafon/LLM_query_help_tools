@@ -1,4 +1,5 @@
-import React, { useId, useState } from 'react';
+import React from 'react';
+import { SessionMark, useSessionNews } from './sessionNews';
 import { StatusLabel } from './TaskRow';
 import UnlinkSessionDialog from './UnlinkSessionDialog';
 import useFocusAfterChat from './useFocusAfterChat';
@@ -6,44 +7,47 @@ import { useWork } from './WorkActions';
 import { countOf, describeAge, describeCache } from './workTexts';
 
 const CacheLabel = ({ session, now }) => {
-  const { isWarm, text } = describeCache(session, now);
-  return <StatusLabel kind={isWarm ? 'warm' : 'cold'}>{text}</StatusLabel>;
+  const { isWarm, text, detail } = describeCache(session, now);
+  return <StatusLabel kind={isWarm ? 'warm' : 'cold'} title={detail}>{text}</StatusLabel>;
 };
 
-const LastAnswer = ({ session: { lastAnswer, linkedBecause }, id }) => (
-  <div id={id} className="desk-last-answer">
-    <p className="desk-answer-text">{lastAnswer}</p>
-    {lastAnswer.endsWith('…') && <p className="work-small">Only the beginning of the answer is shown.</p>}
-    {linkedBecause && <p className="work-small">Why this session is listed here: {linkedBecause}</p>}
-  </div>
+// At most two lines. The tooltip has the whole text that the backend keeps.
+const LastQuestion = ({ session: { lastQuestion, lastQuestionAt }, now }) => (
+  <p className="desk-last-question" title={lastQuestion}>
+    <span className="work-muted">You asked {describeAge(lastQuestionAt, now)}:</span> {lastQuestion}
+  </p>
 );
 
+// While the chat is open, it has its own button to hide it, and this row is marked
 const ChatButton = ({ session, isChatOpen, chat }) => {
   const buttonRef = useFocusAfterChat(isChatOpen, !chat.view);
+  if (isChatOpen) return null;
   const openChat = event => {
     // The chat takes the keyboard only when nothing else has it
     if (!chat.isInOtherWindow) event.currentTarget.blur();
     chat.openSession(session);
   };
-  return (
-    <button type="button" className="work-link" ref={buttonRef} onClick={isChatOpen ? chat.hide : openChat}>
-      {isChatOpen ? 'Hide the chat' : 'Open the chat'}
-    </button>
-  );
+  return <button type="button" className="work-link" ref={buttonRef} onClick={openChat}>Open the chat</button>;
 };
 
 const SessionRow = ({ session, taskKey, canUnlink, desktopNumber, now, chat }) => {
   const { openDialog } = useWork();
-  const [isAnswerShown, setIsAnswerShown] = useState(false);
-  const answerId = useId();
-  const { title, repos = [], folder, isOpen, isWorking, lastActivityAt, lastAnswer } = session;
+  const { title, repos = [], folder, lastActivityAt, lastQuestion } = session;
+  const { stateOf, markOf } = useSessionNews();
+  // Newer than the list of sessions
+  const state = stateOf(session.id)?.state;
+  const isWorking = state ? state === 'working' : session.isWorking;
   const isChatOpen = session.id === chat.openSessionId;
-  const isFromOtherDesktop = session.desktopNumber && session.desktopNumber !== desktopNumber;
+  // A list without a desktop, such as the review sessions, has no "other" desktop
+  const isFromOtherDesktop = desktopNumber != null && session.desktopNumber && session.desktopNumber !== desktopNumber;
+  const lastActivity = lastActivityAt && `Last activity ${new Date(lastActivityAt).toLocaleString()}`;
 
   return (
     <li className="desk-session" data-item={session.id} aria-current={isChatOpen ? 'true' : undefined}>
-      <div className="desk-session-title" title={session.linkedBecause}>{title || 'Session without a title'}</div>
-      {repos.length > 0 && <div className="work-small">Works in {repos.join(', ')}</div>}
+      <div className="desk-session-title" title={[session.linkedBecause, lastActivity].filter(Boolean).join('\n')}>
+        {title || 'Session without a title'} <SessionMark id={session.id} />
+      </div>
+      {repos.length > 0 && <div className="work-small">{repos.join(', ')}</div>}
       {isFromOtherDesktop && (
         <div className="work-small">Started in the folder {folder}, which belongs to desktop {session.desktopNumber}</div>
       )}
@@ -52,25 +56,12 @@ const SessionRow = ({ session, taskKey, canUnlink, desktopNumber, now, chat }) =
           ? <StatusLabel kind="working">Started a moment ago</StatusLabel>
           : <CacheLabel session={session} now={now} />}
         {isWorking && <StatusLabel kind="working">Working now</StatusLabel>}
-        {isOpen && <StatusLabel kind="open">Open in a terminal or VS Code</StatusLabel>}
+        {state === 'waiting' && !markOf(session.id) && <StatusLabel kind="you">Still waits for you</StatusLabel>}
       </div>
+      {lastQuestion && <LastQuestion session={session} now={now} />}
       <div className="desk-session-end">
         {/* An older backend does not send the folder, and the chat needs it */}
         {session.cwd && <ChatButton session={session} isChatOpen={isChatOpen} chat={chat} />}
-        <span className="work-small" title={lastActivityAt && new Date(lastActivityAt).toLocaleString()}>
-          Last activity {describeAge(lastActivityAt, now)}
-        </span>
-        {lastAnswer && (
-          <button
-            type="button"
-            className="work-link"
-            aria-expanded={isAnswerShown}
-            aria-controls={isAnswerShown ? answerId : undefined}
-            onClick={() => setIsAnswerShown(!isAnswerShown)}
-          >
-            {isAnswerShown ? 'Hide the last answer' : 'Show the last answer'}
-          </button>
-        )}
         {canUnlink && !session.isJustStarted && (
           <button
             type="button"
@@ -81,7 +72,6 @@ const SessionRow = ({ session, taskKey, canUnlink, desktopNumber, now, chat }) =
           </button>
         )}
       </div>
-      {isAnswerShown && lastAnswer && <LastAnswer session={session} id={answerId} />}
     </li>
   );
 };

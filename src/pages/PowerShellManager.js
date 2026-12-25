@@ -10,6 +10,7 @@ const PowerShellManager = () => {
   const [scriptContent, setScriptContent] = useState('');
   const [scriptName, setScriptName] = useState('');
   const [runInBackground, setRunInBackground] = useState(false);
+  const [scriptType, setScriptType] = useState('powershell'); // 'powershell' or 'clipboard'
   const [output, setOutput] = useState('');
   const [isExecuting, setIsExecuting] = useState(false);
   const [editMode, setEditMode] = useState(false);
@@ -174,11 +175,12 @@ const PowerShellManager = () => {
     }
   };
 
-  const handleCreateNew = () => {
+  const handleCreateNew = (type = 'powershell') => {
     setCurrentView('create');
     setSelectedScript(null);
     setScriptName('');
     setScriptContent('');
+    setScriptType(type);
     setRunInBackground(false);
     setScriptContentLinux('');
     setEditMode(true);
@@ -193,6 +195,7 @@ const PowerShellManager = () => {
       setScriptContent(script.content || '');
       setScriptContentLinux(script.contentLinux || '');
       setRunInBackground(script.runInBackground || false);
+      setScriptType(script.scriptType || 'powershell');
       setCurrentView('edit');
       setEditMode(false);
       setOutput('');
@@ -205,7 +208,12 @@ const PowerShellManager = () => {
       alert('Please provide a script name');
       return;
     }
-    if (!scriptContent.trim() && !scriptContentLinux.trim()) {
+    const isClipboard = scriptType === 'clipboard';
+    if (isClipboard && !scriptContent) {
+      alert('Please provide the text to copy');
+      return;
+    }
+    if (!isClipboard && !scriptContent.trim() && !scriptContentLinux.trim()) {
       alert('Please provide script content for at least one platform');
       return;
     }
@@ -213,12 +221,18 @@ const PowerShellManager = () => {
     const scriptId = selectedScript || Date.now().toString();
     const newScripts = {
       ...scripts,
-      [scriptId]: {
-        name: scriptName.trim(),
-        content: scriptContent,
-        contentLinux: scriptContentLinux,
-        runInBackground: runInBackground
-      }
+      [scriptId]: isClipboard
+        ? {
+            name: scriptName.trim(),
+            scriptType: 'clipboard',
+            content: scriptContent
+          }
+        : {
+            name: scriptName.trim(),
+            content: scriptContent,
+            contentLinux: scriptContentLinux,
+            runInBackground: runInBackground
+          }
     };
 
     setScripts(newScripts);
@@ -255,18 +269,22 @@ const PowerShellManager = () => {
       return;
     }
 
+    const isClipboard = script.scriptType === 'clipboard';
     setIsExecuting(true);
     const bgMode = script.runInBackground ? ' (background)' : '';
-    setOutput(`[${new Date().toLocaleTimeString()}] Executing "${script.name}"${bgMode}...\n`);
+    setOutput(isClipboard
+      ? `[${new Date().toLocaleTimeString()}] Copying "${script.name}" to clipboard...\n`
+      : `[${new Date().toLocaleTimeString()}] Executing "${script.name}"${bgMode}...\n`);
     setCurrentSessionId(null);
 
     try {
-      const platformContent = isLinuxPlatform ? (script.contentLinux || script.content) : script.content;
+      const platformContent = isLinuxPlatform && !isClipboard ? (script.contentLinux || script.content) : script.content;
       const message = {
         type: 'execute',
         script: platformContent,
         scriptName: script.name,
-        runInBackground: script.runInBackground || false
+        runInBackground: script.runInBackground || false,
+        scriptType: script.scriptType || 'powershell'
       };
 
       wsRef.current.send(JSON.stringify(message));
@@ -276,10 +294,14 @@ const PowerShellManager = () => {
     }
   };
 
+  const isClipboardScript = scriptType === 'clipboard';
+  const contentToRun = isClipboardScript
+    ? scriptContent
+    : (isLinuxPlatform ? (scriptContentLinux || scriptContent) : scriptContent);
+
   const executeScript = async () => {
-    const contentToRun = isLinuxPlatform ? (scriptContentLinux || scriptContent) : scriptContent;
-    if (!contentToRun || !contentToRun.trim()) {
-      alert('No script content to execute for this platform');
+    if (!contentToRun || (!isClipboardScript && !contentToRun.trim())) {
+      alert(isClipboardScript ? 'No text to copy' : 'No script content to execute for this platform');
       return;
     }
 
@@ -290,14 +312,17 @@ const PowerShellManager = () => {
 
     setIsExecuting(true);
     const bgMode = runInBackground ? ' (background)' : '';
-    setOutput(`[${new Date().toLocaleTimeString()}] Preparing to execute "${scriptName || 'Unnamed Script'}"${bgMode}...\n`);
+    setOutput(isClipboardScript
+      ? `[${new Date().toLocaleTimeString()}] Copying "${scriptName || 'Unnamed Script'}" to clipboard...\n`
+      : `[${new Date().toLocaleTimeString()}] Preparing to execute "${scriptName || 'Unnamed Script'}"${bgMode}...\n`);
 
     try {
       const message = {
         type: 'execute',
         script: contentToRun,
         scriptName: scriptName || 'Unnamed Script',
-        runInBackground: runInBackground
+        runInBackground: runInBackground,
+        scriptType: scriptType
       };
 
       wsRef.current.send(JSON.stringify(message));
@@ -344,9 +369,15 @@ const PowerShellManager = () => {
           >
             {compactView ? '☰ Expand' : '⚊ Compact'}
           </button>
-          <button 
+          <button
+            className="btn btn-secondary"
+            onClick={() => handleCreateNew('clipboard')}
+          >
+            📋 Create Clipboard Text
+          </button>
+          <button
             className="btn btn-primary"
-            onClick={handleCreateNew}
+            onClick={() => handleCreateNew('powershell')}
           >
             Create New Script
           </button>
@@ -362,20 +393,20 @@ const PowerShellManager = () => {
           {Object.entries(scripts).map(([scriptId, script]) => (
             <div key={scriptId} className={compactView ? 'script-card-compact' : 'script-card'}>
               <div className={compactView ? 'script-info-compact' : 'script-info'}>
-                <h3>{script.name}</h3>
+                <h3>{script.scriptType === 'clipboard' && <span title="Copies text to clipboard">📋 </span>}{script.name}</h3>
               </div>
               {compactView ? (
                 <div className="script-actions-compact">
                   <div className="tooltip-wrapper">
-                    <button 
+                    <button
                       className="btn-icon btn-primary"
                       onClick={() => handleExecuteFromList(scriptId)}
                       disabled={isExecuting || backendStatus !== 'connected'}
-                      aria-label="Execute"
+                      aria-label={script.scriptType === 'clipboard' ? 'Copy to clipboard' : 'Execute'}
                     >
                       ▶
                     </button>
-                    <span className="tooltip-text">Execute</span>
+                    <span className="tooltip-text">{script.scriptType === 'clipboard' ? 'Copy to clipboard' : 'Execute'}</span>
                   </div>
                   <div className="tooltip-wrapper">
                     <button 
@@ -405,7 +436,7 @@ const PowerShellManager = () => {
                     onClick={() => handleExecuteFromList(scriptId)}
                     disabled={isExecuting || backendStatus !== 'connected'}
                   >
-                    Execute
+                    {script.scriptType === 'clipboard' ? 'Copy' : 'Execute'}
                   </button>
                   <button 
                     className="btn btn-secondary"
@@ -463,9 +494,11 @@ const PowerShellManager = () => {
           <button
             className="btn btn-success"
             onClick={executeScript}
-            disabled={isExecuting || (!(isLinuxPlatform ? (scriptContentLinux || scriptContent) : scriptContent).trim()) || backendStatus !== 'connected'}
+            disabled={isExecuting || !(isClipboardScript ? contentToRun : contentToRun.trim()) || backendStatus !== 'connected'}
           >
-            {isExecuting ? 'Executing...' : 'Execute'}
+            {isClipboardScript
+              ? (isExecuting ? 'Copying...' : 'Copy to Clipboard')
+              : (isExecuting ? 'Executing...' : 'Execute')}
           </button>
         </div>
       </div>
@@ -484,6 +517,23 @@ const PowerShellManager = () => {
             />
           </div>
           
+          {isClipboardScript ? (
+          <div className="input-group">
+            <label htmlFor="scriptContent">Text to copy to clipboard:</label>
+            <textarea
+              id="scriptContent"
+              value={scriptContent}
+              onChange={(e) => setScriptContent(e.target.value)}
+              disabled={!editMode}
+              placeholder="Enter the text that will be put into the clipboard (as if you selected it and pressed Ctrl+C)..."
+              rows={15}
+            />
+            <span className="checkbox-hint" style={{ marginLeft: 0 }}>
+              The text is copied exactly as written. {'{{ALIAS}}'} placeholders from Path Manager / Secret Manager are replaced.
+            </span>
+          </div>
+          ) : (
+          <>
           <div className="input-group">
             <label htmlFor="scriptContent">
               {editingPlatform === 'linux' ? 'Bash Script (Linux):' : 'PowerShell Script (Windows):'}
@@ -547,12 +597,15 @@ ls -la dist/`
                 : 'Script will open in a new PowerShell window (default)'}
             </span>
           </div>
+          </>
+          )}
         </div>
 
         {output && (
           <div className="output-section">
             <h3>Execution Status:</h3>
             <pre className="output-content">{output}</pre>
+            {!isClipboardScript && (
             <div className="console-info">
               {runInBackground ? (
                 <p><strong>Note:</strong> Your {isLinuxPlatform ? 'script' : 'PowerShell script'} is running in the background (hidden).
@@ -563,6 +616,7 @@ ls -la dist/`
                 close when the script completes, or you can close it manually.</p>
               )}
             </div>
+            )}
           </div>
         )}
       </div>

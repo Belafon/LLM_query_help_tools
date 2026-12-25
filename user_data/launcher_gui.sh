@@ -48,12 +48,14 @@ show_launcher() {
     local -a script_ids=()
     local -a script_names=()
     local -a script_contents=()
+    local -a script_types=()
 
-    while IFS='|' read -r id name desc content_base64; do
+    while IFS='|' read -r id name desc content_base64 run_bg script_type; do
         if [ -n "$id" ]; then
             script_ids+=("$id")
             script_names+=("$name")
             script_contents+=("$content_base64")
+            script_types+=("${script_type:-powershell}")
             display_list+="$name - $desc"$'\n'
         fi
     done <<< "$scripts"
@@ -73,7 +75,7 @@ show_launcher() {
         zenity)
             # Create array for zenity list
             local zenity_list=""
-            while IFS='|' read -r id name desc content_base64; do
+            while IFS='|' read -r id name desc content_base64 run_bg script_type; do
                 if [ -n "$id" ]; then
                     zenity_list+="$name"$'\n'"$desc"$'\n'
                 fi
@@ -104,7 +106,7 @@ show_launcher() {
     # Find matching script and execute
     for i in "${!script_names[@]}"; do
         if [ "${script_names[$i]}" = "$selected_name" ]; then
-            execute_script "${script_ids[$i]}" "${script_names[$i]}" "${script_contents[$i]}"
+            execute_script "${script_ids[$i]}" "${script_names[$i]}" "${script_contents[$i]}" "${script_types[$i]}"
             return 0
         fi
     done
@@ -118,6 +120,7 @@ execute_script() {
     local script_id="$1"
     local script_name="$2"
     local script_base64="$3"
+    local script_type="${4:-powershell}"
 
     # Log usage
     echo "$(date +%Y%m%d%H%M%S)|$script_id" >> "$USAGE_LOG"
@@ -125,7 +128,7 @@ execute_script() {
     # Send to backend
     local response=$(curl -s -X POST "$BACKEND_URL/api/execute" \
         -H "Content-Type: application/json" \
-        -d "{\"scriptName\": \"$script_name\", \"scriptBase64\": \"$script_base64\", \"restoreFocus\": false}")
+        -d "{\"scriptName\": \"$script_name\", \"scriptBase64\": \"$script_base64\", \"restoreFocus\": false, \"scriptType\": \"$script_type\"}")
 
     if echo "$response" | grep -q '"success":true'; then
         notify-send "PowerShell Launcher" "Started: $script_name" 2>/dev/null || echo "Started: $script_name"

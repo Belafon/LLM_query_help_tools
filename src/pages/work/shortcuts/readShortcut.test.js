@@ -34,6 +34,14 @@ test('Alt goes to another part and Ctrl with the quote presses, everywhere', () 
   });
 });
 
+test('Ctrl+Enter sends only in a text field, and Ctrl+Shift+Enter does nothing', () => {
+  expect(readShortcut(press('Enter', 'Ctrl', { key: 'Enter' }), true)).toEqual({ action: 'press' });
+  expect(readShortcut(press('NumpadEnter', 'Ctrl', { key: 'Enter' }), true)).toEqual({ action: 'press' });
+  expect(readShortcut(press('Enter', 'Ctrl+Shift', { key: 'Enter' }), true)).toBeNull();
+  expect(readShortcut(press('Enter', '', { key: 'Enter' }), true)).toBeNull();
+  expect(readShortcut(press('Enter', 'Ctrl', { key: 'Enter' }), false)).toBeNull();
+});
+
 test('the question mark is found on an English and on a Czech keyboard', () => {
   expect(readShortcut(press('Slash', 'Shift', { key: '?' }), false)).toEqual({ action: 'showAll' });
   expect(readShortcut(press('Comma', 'Shift', { key: '?' }), false)).toEqual({ action: 'showAll' });

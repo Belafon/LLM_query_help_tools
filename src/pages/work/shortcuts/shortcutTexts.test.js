@@ -11,7 +11,7 @@ test('names the parts that are really there', () => {
 test('while the user writes there are no letters alone', () => {
   const neighbours = { left: 'task', up: 'question' };
   expect(toLine({ place: 'part', part: 'prompt', control: 'text', neighbours }))
-    .toBe("Ctrl+' send the prompt · Alt+H to the task · Alt+K to the question of Claude · Ctrl+H J K L move the text cursor");
+    .toBe("Ctrl+Enter send the prompt · Alt+H to the task · Alt+K to the question of Claude · Ctrl+H J K L move the text cursor");
 });
 
 test('every line of a group in the dialog has its own keys', () => {

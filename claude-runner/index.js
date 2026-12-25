@@ -5,12 +5,13 @@ const path = require('path');
 const { loadClaudeQuery } = require('./packages');
 const { startServer } = require('./server');
 const { listOpenSessions } = require('./openSessions');
-const { readDefaultMode } = require('./claudeOptions');
+const { readDefaultMode, readEffortSettings } = require('./claudeOptions');
 
 const PORT = 3457;
 const IDLE_MS = 10 * 60 * 1000;
 const COCKPIT_DIR = path.join(__dirname, '..', 'user_data', 'cockpit');
-const CLAUDE_DIR = path.join(os.homedir(), '.claude');
+// The same folder as Claude Code and the backend use
+const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 
 // Never log texts of prompts or answers
 const log = text => console.log(`${new Date().toISOString()} ${text}`);
@@ -23,6 +24,7 @@ async function main() {
     file: path.join(COCKPIT_DIR, 'runner-sessions.json'),
     projectsDir: path.join(CLAUDE_DIR, 'projects'),
     readDefaultMode: () => readDefaultMode(path.join(CLAUDE_DIR, 'settings.json')),
+    readEffortSettings: () => readEffortSettings(path.join(CLAUDE_DIR, 'settings.json')),
     idleMs: IDLE_MS,
     query,
     listOpenSessions,

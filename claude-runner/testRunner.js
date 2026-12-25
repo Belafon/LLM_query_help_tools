@@ -44,6 +44,7 @@ function createFakeProcess({ prompt, options }) {
     isRunning: () => !isEnded && !failure,
     prompts: [],
     interruptCount: 0,
+    flagSettings: [],
     emit: (...messages) => {
       outgoing.push(...messages);
       wake();
@@ -59,6 +60,7 @@ function createFakeProcess({ prompt, options }) {
     },
     interrupt: async () => { fake.interruptCount += 1; },
     setPermissionMode: async mode => ({ mode }),
+    applyFlagSettings: async settings => { fake.flagSettings.push(settings); },
     close: () => {
       isEnded = true;
       wake();
@@ -189,6 +191,7 @@ async function startRunner(test, { folders = createFolders(test), openSessions =
     projectsDir: folders.projectsDir,
     file: path.join(folders.cockpitDir, 'runner-sessions.json'),
     readDefaultMode: () => 'default',
+    readEffortSettings: () => ({ effort: 'xhigh', byModel: { 'some-model': 'medium' } }),
     idleMs: 60000,
     query: claude.query,
     listOpenSessions: async () => listOpenSessions(claude, openSessions),

@@ -1,9 +1,10 @@
 // Everything that knows the internal format of Claude's transcripts and of `claude agents --json` is in this file.
 // Transcripts are data: text in them is only counted and shortened, never acted on.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
-const { findTaskNumbers } = require('./taskModel');
+const { findTaskNumbers, findPullRequestNumbers } = require('./taskModel');
 const { normalizePath } = require('./folderPaths');
 const { isWork } = require('../taskStatus/transcript');
 
@@ -15,6 +16,10 @@ const MINUTE_MS = 60 * 1000;
 
 const FIRST_PROMPT_LENGTH = 300;
 const LAST_ANSWER_LENGTH = 400;
+const LAST_QUESTION_LENGTH = 300;
+// For the Sessions page, which sorts the sessions by what they are about
+const KEPT_PROMPTS = 5;
+const KEPT_PROMPT_LENGTH = 200;
 const MAX_OPEN_REQUESTS = 20;
 const MAX_WORK_FOLDERS = 2000;
 const WORK_FOLDER_DEPTH = 8;
@@ -60,10 +65,20 @@ function readPrompt(content) {
     return commandArguments ? `${command[1]} ${commandArguments}` : '';
   }
   return text
-    .replace(/<(system-reminder|task-notification|local-command-[a-z]+|bash-[a-z]+|ide_[a-z_]+)\b[^>]*>[\s\S]*?(<\/\1>|$)/g, '')
+    // The Sessions page puts the background of a library folder in front of a prompt. Its task numbers and titles
+    // belong to other sessions, so they must not decide what this session is about.
+    .replace(/<(system-reminder|task-notification|session-library-context|local-command-[a-z]+|bash-[a-z]+|ide_[a-z_]+)\b[^>]*>[\s\S]*?(<\/\1>|$)/g, '')
     .replace(/<\/?pasted_content[^>]*>/g, '')
     .replace(/\[Request interrupted by user[^\]]*\]/g, '')
     .trim();
+}
+
+const PASTED_TEXT = /<pasted_content\b[^>]*>[\s\S]*?(<\/pasted_content[^>]*>|$)/g;
+
+// The prompt in one short line for the pages. A pasted block is only named, because it is mostly a log or a page.
+function readQuestion(content) {
+  const text = textBlocks(content).join('\n').replace(PASTED_TEXT, ' [pasted text] ');
+  return shorten(readPrompt(text).replace(/\s+/g, ' '), LAST_QUESTION_LENGTH);
 }
 
 // ---------- what Claude did ----------
@@ -107,10 +122,10 @@ function findWorkFolders(toolName, input) {
 
 function createSummary() {
   return {
-    cwd: null, customTitle: '', aiTitle: '', firstPrompt: '', firstPromptNumbers: [],
+    cwd: null, customTitle: '', aiTitle: '', firstPrompt: '', firstPromptNumbers: [], firstPromptPullRequests: [], prompts: [], startedAt: null,
     textCount: 0, numberCounts: new Map(), worktrees: [], createdBranches: new Set(), workFolders: new Set(),
     tokens: 0, firstRequestTokens: 0, cacheStartedAt: null, cacheMinutes: null,
-    lastActivityAt: null, lastWorkAt: null, lastAnswer: '', lastAnswerId: null, isTurnFinished: true,
+    lastActivityAt: null, lastWorkAt: null, lastAnswer: '', lastAnswerId: null, lastQuestion: '', lastQuestionAt: null, isTurnFinished: true, stoppedAt: null,
     previousMessageAt: null, currentAnswerId: null, currentAnswerStartedAt: null, compactedAt: null, openRequests: new Map()
   };
 }
@@ -133,11 +148,23 @@ function readRequestLine(summary, head) {
   if (summary.openRequests.size > MAX_OPEN_REQUESTS) summary.openRequests.delete(summary.openRequests.keys().next().value);
 }
 
+// Claude in Chrome puts its long instructions in front of what the user typed
+const INJECTED_INSTRUCTIONS = /<(browser_instruction)\b[^>]*>[\s\S]*?(<\/\1>|$)/g;
+
+function keepPrompt(summary, prompt) {
+  const text = shorten(prompt.replace(INJECTED_INSTRUCTIONS, ' ').replace(/\s+/g, ' ').trim(), KEPT_PROMPT_LENGTH);
+  if (!text) return;
+  // A compaction can write kept older prompts again
+  if (summary.prompts.length < KEPT_PROMPTS && !summary.prompts.includes(text)) summary.prompts.push(text);
+}
+
 function readPromptText(summary, prompt) {
   countNumbers(summary, prompt);
+  keepPrompt(summary, prompt);
   if (summary.firstPrompt) return;
   summary.firstPrompt = shorten(prompt.replace(/\s+/g, ' '), FIRST_PROMPT_LENGTH);
   summary.firstPromptNumbers = findTaskNumbers(prompt);
+  summary.firstPromptPullRequests = findPullRequestNumbers(prompt);
 }
 
 function isToolResult(content) {
@@ -148,6 +175,7 @@ function startClaudesTurn(summary, timestamp) {
   summary.previousMessageAt = timestamp || summary.previousMessageAt;
   summary.lastActivityAt = timestamp || summary.lastActivityAt;
   summary.isTurnFinished = false;
+  summary.stoppedAt = null;
 }
 
 function readUserLine(summary, entry) {
@@ -159,6 +187,11 @@ function readUserLine(summary, entry) {
   const prompt = readPrompt(entry.message.content);
   if (!prompt) return;
   readPromptText(summary, prompt);
+  // A compaction can write kept older prompts again
+  if (!summary.compactedAt || !entry.timestamp || entry.timestamp >= summary.compactedAt) {
+    summary.lastQuestion = readQuestion(entry.message.content);
+    summary.lastQuestionAt = entry.timestamp || summary.lastQuestionAt;
+  }
   startClaudesTurn(summary, entry.timestamp);
 }
 
@@ -195,6 +228,8 @@ function readToolUse(summary, { name, input }) {
 
 function readAssistantLine(summary, entry) {
   const { message } = entry;
+  // For example the usage limit. Claude does not go on by itself after it.
+  if (entry.isApiErrorMessage) summary.stoppedAt = entry.timestamp || summary.lastActivityAt;
   if (!message || message.model === '<synthetic>' || entry.isApiErrorMessage) return;
   // A compaction can write kept older messages again. Their numbers are from before it.
   if (summary.compactedAt && entry.timestamp < summary.compactedAt) return;
@@ -211,6 +246,7 @@ function readAssistantLine(summary, entry) {
   }
   summary.lastActivityAt = entry.timestamp || summary.lastActivityAt;
   summary.previousMessageAt = entry.timestamp || summary.previousMessageAt;
+  summary.stoppedAt = null;
   summary.isTurnFinished = message.stop_reason !== 'tool_use' && message.stop_reason !== null;
 }
 
@@ -224,6 +260,7 @@ function readCompaction(summary, entry) {
 
 function readEntry(summary, entry) {
   if (!entry || typeof entry !== 'object' || entry.isSidechain) return;
+  if (!summary.startedAt && typeof entry.timestamp === 'string' && (entry.type === 'user' || entry.type === 'assistant')) summary.startedAt = entry.timestamp;
   if (entry.type === 'custom-title') summary.customTitle = String(entry.customTitle || '').trim();
   if (entry.type === 'ai-title') summary.aiTitle = String(entry.aiTitle || '').trim();
   if (entry.cwd && !summary.cwd) summary.cwd = entry.cwd;
@@ -278,12 +315,16 @@ async function inParallel(items, limit, work) {
 // Claude names a project folder after its path, with every special character replaced by "-"
 const projectFolderName = folder => folder.replace(/[^A-Za-z0-9]/g, '-').toLowerCase();
 
+// The folder of Claude's settings and transcripts, on Windows and Linux
+const claudeConfigDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+
+// `folders` null means the transcripts of all project folders, for the Sessions page
 async function listTranscripts(projectsDir, folders) {
-  const names = folders.map(projectFolderName);
+  const names = folders && folders.map(projectFolderName);
   const projects = (await fs.promises.readdir(projectsDir, { withFileTypes: true }).catch(() => []))
     .filter(entry => entry.isDirectory())
     // The name of a subfolder's project starts the same way. The folder inside the transcript decides later.
-    .filter(entry => names.some(name => entry.name.toLowerCase() === name || entry.name.toLowerCase().startsWith(`${name}-`)));
+    .filter(entry => !names || names.some(name => entry.name.toLowerCase() === name || entry.name.toLowerCase().startsWith(`${name}-`)));
   const perProject = await Promise.all(projects.map(async project => {
     const projectPath = path.join(projectsDir, project.name);
     const files = await fs.promises.readdir(projectPath).catch(() => []);
@@ -299,8 +340,12 @@ function toSession(id, filePath, summary) {
     filePath,
     cwd: summary.cwd,
     title: summary.customTitle || summary.aiTitle || shorten(summary.firstPrompt, 80),
+    prompts: summary.prompts,
+    startedAt: summary.startedAt,
     titleNumbers: findTaskNumbers(summary.customTitle || summary.aiTitle),
     firstPromptNumbers: summary.firstPromptNumbers,
+    // The PRs that the session is about: the Reviews page lists it with them
+    pullRequestNumbers: [...new Set([...findPullRequestNumbers(summary.customTitle || summary.aiTitle), ...summary.firstPromptPullRequests])],
     textCount: summary.textCount,
     numberCounts: summary.numberCounts,
     worktrees: summary.worktrees,
@@ -311,7 +356,10 @@ function toSession(id, filePath, summary) {
     lastActivityAt: summary.lastActivityAt,
     lastWorkAt: summary.lastWorkAt,
     lastAnswer: summary.lastAnswer,
-    isTurnFinished: summary.isTurnFinished
+    lastQuestion: summary.lastQuestion,
+    lastQuestionAt: summary.lastQuestionAt,
+    isTurnFinished: summary.isTurnFinished,
+    stoppedAt: summary.stoppedAt
   };
 }
 
@@ -363,8 +411,8 @@ function parseAgents(output) {
     // Old background sessions stay in the list without a process. Nobody has them open.
     if (!pid || !sessionId) continue;
     // The same session can be open in two processes
-    const { isBusy = false, pids = [] } = open.get(sessionId) || {};
-    open.set(sessionId, { isBusy: isBusy || status === 'busy', pids: [...pids, pid] });
+    const { isBusy = false, isWaiting = false, pids = [] } = open.get(sessionId) || {};
+    open.set(sessionId, { isBusy: isBusy || status === 'busy', isWaiting: isWaiting || status === 'waiting', pids: [...pids, pid] });
   }
   return open;
 }
@@ -395,12 +443,13 @@ async function addOpenState(session, openSessions, now) {
   return {
     ...session,
     isOpen: Boolean(open),
+    isWaiting: Boolean(open && open.isWaiting),
     isWorking: Boolean(open && open.isBusy && (!session.isTurnFinished || await hasWorkingSubagent(session, now)))
   };
 }
 
-function createSessionSource({ projectsDir, findOpenSessions = listOpenSessions, now = Date.now }) {
-  const readSessions = createTranscriptReader(projectsDir);
+// `readSessions` lets two pages share one reader, which remembers what it has already read
+function createSessionSource({ projectsDir, readSessions = createTranscriptReader(projectsDir), findOpenSessions = listOpenSessions, now = Date.now }) {
   return async function loadSessions(folders) {
     const [{ sessions, unreadable }, openSessions] = await Promise.all([readSessions(folders), findOpenSessions()]);
     return {
@@ -411,4 +460,7 @@ function createSessionSource({ projectsDir, findOpenSessions = listOpenSessions,
   };
 }
 
-module.exports = { createSessionSource, createTranscriptReader, findCreatedWorktrees, findCreatedBranches, parseAgents, readPrompt };
+module.exports = {
+  createSessionSource, createTranscriptReader, findCreatedWorktrees, findCreatedBranches, parseAgents, readPrompt, readQuestion, textBlocks, isToolResult,
+  claudeConfigDir, projectFolderName, classifyLine
+};

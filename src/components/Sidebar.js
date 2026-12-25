@@ -53,6 +53,7 @@ const Sidebar = ({ pages }) => {
       'Secret Manager': '🔐',
       'Review Viewer': '📝',
       'My work': '✅',
+      'Sessions': '🗂️',
       'Settings': '⚙️',
       // Add more icons as you add more pages
     };
@@ -85,7 +86,7 @@ const Sidebar = ({ pages }) => {
             <li key={page.path} className="page-item">
               <Link
                 to={page.path}
-                className={`page-link ${location.pathname === page.path ? 'active' : ''}`}
+                className={`page-link ${location.pathname === page.path || (page.path !== '/' && location.pathname.startsWith(`${page.path}/`)) ? 'active' : ''}`}
               >
                 <span className="page-icon">{getPageIcon(page.name)}</span>
                 {!isCompact && <span className="page-name">{page.name}</span>}

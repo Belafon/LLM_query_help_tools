@@ -7,6 +7,8 @@ const http = require('node:http');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { startRunner, createFolders, writeTranscript, waitUntil, textAnswer, toolUse, toolResult } = require('./testRunner');
+const { defaultEffortOf, readEffortSettings } = require('./claudeOptions');
+const Session = require('./session');
 
 const at = second => `2026-01-01T10:00:${String(second).padStart(2, '0')}.000Z`;
 const savedPrompt = (text, second) => ({ parentUuid: null, type: 'user', uuid: randomUUID(), timestamp: at(second), message: { role: 'user', content: text } });
@@ -124,7 +126,8 @@ test('a new session starts Claude and shows its answer while it is written', asy
   const { env, canUseTool, cwd, ...options } = claude.options;
   assert.deepEqual(options, {
     sessionId: id, model: 'some-model', title: 'Greeting', permissionMode: 'plan', includePartialMessages: true,
-    systemPrompt: { type: 'preset', preset: 'claude_code' }, settingSources: ['user', 'project', 'local'], settings: { idleCompaction: false }
+    systemPrompt: { type: 'preset', preset: 'claude_code' }, settingSources: ['user', 'project', 'local'],
+    extraArgs: { chrome: null }, settings: { idleCompaction: false, effortLevel: 'medium' }
   });
 
   const page = await runner.connect(id);
@@ -224,6 +227,14 @@ test('images reach Claude, and the page sees that they were there', async t => {
   assert.deepEqual(claude.prompts[1].message.content[0], { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'AAAA' } });
 });
 
+test('a space before a command is left out, so that Claude Code runs the command', async t => {
+  const { claude, page } = await openSession(t);
+  page.send({ type: 'prompt', clientId: randomUUID(), text: ' /context' });
+  page.send({ type: 'prompt', clientId: randomUUID(), text: ' /c/Users/x is a folder' });
+  await waitUntil(() => claude.prompts.length === 3, 'the prompts');
+  assert.deepEqual(claude.prompts.slice(1).map(prompt => prompt.message.content[0].text), ['/context', ' /c/Users/x is a folder']);
+});
+
 test('unusable messages are refused with a clear sentence', async t => {
   const { page } = await openSession(t);
   for (const [message, expected] of [
@@ -232,6 +243,7 @@ test('unusable messages are refused with a clear sentence', async t => {
     [{ type: 'prompt', text: '/clear', clientId: randomUUID() }, /not possible here/],
     [{ type: 'prompt', text: 'Hi', clientId: randomUUID(), images: [{ mediaType: 'text/html', data: 'x' }] }, /image/],
     [{ type: 'mode', mode: 'bypassPermissions' }, /mode/],
+    [{ type: 'effort', effort: 'huge' }, /effort/],
     [{ type: 'constructor' }, /not known/],
     [{ type: 'stop', sessionId: randomUUID() }, /Open the session first/]
   ]) {
@@ -360,6 +372,55 @@ test('the mode can be changed with and without a running Claude', async t => {
   assert.equal((await (await fetch(`${runner.url}/sessions`)).json()).find(session => session.id === id).mode, 'auto');
 });
 
+test('a new session runs Opus 5.6 with extra high effort, unless the page chose otherwise', async t => {
+  const runner = await startRunner(t);
+  await runner.startSession({ prompt: 'Hello' });
+  const { options } = await runner.claude.waitForProcess(1);
+  assert.deepEqual([options.model, options.settings.effortLevel], ['claude-opus-5-6', 'xhigh']);
+
+  const { body } = await runner.startSession({ prompt: 'Hello', effort: 'low' });
+  assert.equal((await runner.claude.waitForProcess(2)).options.settings.effortLevel, 'low');
+  assert.equal((await (await fetch(`${runner.url}/sessions`)).json()).find(session => session.id === body.id).effort, 'low');
+  assert.match((await runner.startSession({ prompt: 'Hello', effort: 'huge' })).body.error, /effort/);
+});
+
+test('the default effort is the one of the model in the Claude settings, else the general one', t => {
+  const file = path.join(createFolders(t).root, 'settings.json');
+  fs.writeFileSync(file, JSON.stringify({
+    effortLevel: 'high',
+    modelSettings: { 'claude-opus-5-5': { effortLevel: 'xhigh' }, 'claude-sonnet-5-5': { effortLevel: 'huge' }, other: null }
+  }));
+  const settings = readEffortSettings(file);
+  assert.deepEqual(settings, { effort: 'high', byModel: { 'claude-opus-5-5': 'xhigh' } });
+  assert.equal(defaultEffortOf(settings, 'claude-opus-5-5'), 'xhigh');
+  assert.equal(defaultEffortOf(settings, 'claude-sonnet-5-5'), 'high');
+  assert.deepEqual(readEffortSettings(path.join(path.dirname(file), 'missing.json')), { effort: 'xhigh', byModel: {} });
+});
+
+test('sessions started here have their own effort for Opus 5.6, sessions from a terminal the one of the Claude settings', () => {
+  const settings = { effort: 'medium', byModel: { 'claude-opus-5-6': 'high', 'claude-opus-5-5': 'low' } };
+  const effortOf = (saved, model) => new Session('id', { cwd: 'C:/App', model, ...saved }, { projectsDir: 'C:/projects', readEffortSettings: () => settings }).effort;
+  assert.equal(effortOf({ isStartedHere: true }), 'xhigh');
+  assert.equal(effortOf({ isStartedHere: true }, 'claude-opus-5-6'), 'xhigh');
+  assert.equal(effortOf({ isStartedHere: true, effort: 'low' }, 'claude-opus-5-6'), 'low');
+  assert.equal(effortOf({ isStartedHere: true }, 'claude-opus-5-5'), 'low');
+  assert.equal(effortOf({}, 'claude-opus-5-6'), 'high');
+});
+
+test('the effort can be changed with and without a running Claude', async t => {
+  const { runner, claude, page } = await openSession(t);
+  assert.equal((await runner.claude.waitForProcess(1)).options.settings.effortLevel, 'xhigh');
+  page.send({ type: 'effort', effort: 'high' });
+  await page.next('state', state => state.effort === 'high');
+  assert.deepEqual(claude.flagSettings, [{ effortLevel: 'high' }]);
+  page.send({ type: 'close' });
+  page.send({ type: 'effort', effort: 'xhigh' });
+  await page.next('state', state => state.effort === 'xhigh');
+  page.prompt('Go on');
+  assert.equal((await runner.claude.waitForProcess(2)).options.settings.effortLevel, 'xhigh');
+  assert.deepEqual(claude.flagSettings, [{ effortLevel: 'high' }]);
+});
+
 test('an idle process ends by itself, but not with an open question or a background task', async t => {
   const { runner, claude, page } = await openSession(t, { idleMs: 60 });
   const isRunning = async () => (await (await fetch(`${runner.url}/health`)).json()).sessions === 1;
@@ -379,6 +440,29 @@ test('an idle process ends by itself, but not with an open question or a backgro
   assert.equal(await isRunning(), false);
   page.prompt('Are you there?');
   await runner.claude.waitForProcess(2);
+});
+
+test('the page sees the running background tasks with their progress, without watchers and tasks in the foreground', async t => {
+  const { claude, page } = await openSession(t);
+  claude.emit({
+    type: 'system', subtype: 'background_tasks_changed', tasks: [
+      { task_id: 'a', task_type: 'local_agent', subagent_type: 'Explore', description: 'Find the callers' },
+      { task_id: 'w', task_type: 'monitor', description: 'Watch the build', ambient: true }
+    ]
+  });
+  const [task] = (await page.next('state', state => state.backgroundTasks.length === 1)).backgroundTasks;
+  assert.deepEqual({ ...task, startedAt: typeof task.startedAt }, {
+    id: 'a', type: 'local_agent', agentType: 'Explore', description: 'Find the callers', parentId: null,
+    startedAt: 'string', toolUses: 0, lastTool: null, summary: null
+  });
+
+  claude.emit({ type: 'system', subtype: 'task_progress', task_id: 'f', description: 'In the foreground', usage: { tool_uses: 9 } });
+  claude.emit({ type: 'system', subtype: 'task_progress', task_id: 'a', description: 'Find the callers', usage: { tool_uses: 3 }, last_tool_name: 'Grep' });
+  const [progressed] = (await page.next('state', state => state.backgroundTasks[0]?.toolUses === 3)).backgroundTasks;
+  assert.deepEqual([progressed.lastTool, progressed.startedAt], ['Grep', task.startedAt]);
+
+  claude.emit({ type: 'system', subtype: 'background_tasks_changed', tasks: [] });
+  await page.next('state', state => state.backgroundTasks.length === 0);
 });
 
 // ---------- sessions from a terminal ----------

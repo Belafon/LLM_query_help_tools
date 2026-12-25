@@ -3,6 +3,9 @@ const partsOf = task => [task, ...(task.split?.subtasks || [])];
 
 export const sessionsOf = task => partsOf(task).flatMap(({ sessions = [] }) => sessions);
 
+/** On My work, a task has only the ids of its sessions. */
+export const sessionIdsOf = task => task.sessionIds || sessionsOf(task).map(({ id }) => id);
+
 export const hasSessions = task => (
   partsOf(task).some(({ sessions = [], olderSessionCount }) => sessions.length > 0 || olderSessionCount > 0)
 );

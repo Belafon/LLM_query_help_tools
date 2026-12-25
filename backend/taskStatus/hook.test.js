@@ -122,7 +122,7 @@ test('a new task without a ranking is known, and tasks in different states are n
 
 test('unknown numbers, long lists, refused tasks and system text are no mention', t => {
   const cockpit = createCockpit(t, { 9005: { notSessions: [SESSION] } });
-  for (const promptText of ['Fix #8123 on port 3000', '9001 9002 9003 9005', 'Fix 9005', '<task-notification>9001</task-notification>', 'id 190012']) {
+  for (const promptText of ['Fix #8123 on port 3000', '9001 9002 9003 9005', 'Fix 9005', '<task-notification>9001</task-notification>', '<session-library-context>\n- "Fix 9001" (id a)\n</session-library-context>', 'id 190012']) {
     assert.equal(submit(cockpit, promptText), null, promptText);
   }
   assert.equal(cockpit.exists('session-mentions.json'), false);

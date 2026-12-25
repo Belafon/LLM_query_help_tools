@@ -23,8 +23,15 @@
 }
 
 .work-content {
+  padding: 22px 16px 60px;
+}
+
+/* Its own width decides the layout of the rows, also when the chat of the check stands next to it. A padding in %
+   would count with the width of the parent, the chat included. */
+.work-list {
   container-type: inline-size;
-  padding: 22px max(16px, calc((100% - 1080px) / 2)) 60px;
+  max-width: 1080px;
+  margin: 0 auto;
 }
 
 .work-page h1,
@@ -517,6 +524,31 @@
   background: currentColor;
 }
 
+/* Finish: Resolved in DevOps, then the clean-up (TaskRow.js). Strong when the status says that the task is done. */
+.work-page .work-finish {
+  padding: 2px 10px;
+}
+
+.work-row .work-finish {
+  display: block;
+  margin-top: 4px;
+}
+
+.work-page .work-finish-strong {
+  border-color: var(--work-go);
+  color: var(--work-go);
+  font-weight: 600;
+}
+
+/* A "Needs you" of a status that opens the session which asks (TaskRow.js) keeps its colour */
+.work-page a.work-turn-you {
+  color: var(--work-you);
+}
+
+.work-page a.work-turn-link:hover {
+  text-decoration: underline;
+}
+
 .work-desktop {
   grid-column: 5;
   font-size: 12.5px;
@@ -617,7 +649,7 @@
   color: var(--work-muted);
 }
 
-/* The sidebar takes part of the window, so the width of the page decides, not the width of the window. */
+/* The sidebar and the chat of the check take part of the window, so the width of the list decides, not the width of the window. */
 @container (max-width: 860px) {
   .work-row,
   .work-row-start {
@@ -685,4 +717,144 @@
   .work-facts dd {
     margin-bottom: 8px;
   }
+}
+
+/* Somebody else wrote after the user last opened the task or change (news.js) */
+.work-new {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  vertical-align: 1px;
+  color: #0d1117;
+  background: var(--work-accent);
+}
+
+/* A chat finished or waits for the user, and the user has not opened it since (sessionNews.js) */
+.work-page .work-chat-mark {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  vertical-align: 1px;
+  white-space: nowrap;
+  text-decoration: none;
+  color: #0d1117;
+  background: var(--work-go);
+}
+
+.work-page .work-chat-mark-waiting {
+  background: var(--work-you);
+}
+
+.work-page .work-chat-mark-stopped {
+  background: var(--work-muted);
+}
+
+.work-page button.work-chat-mark {
+  cursor: pointer;
+}
+
+.work-page a.work-chat-mark:hover,
+.work-page button.work-chat-mark:hover {
+  filter: brightness(1.2);
+}
+
+/* ---------- The check of all tasks (TaskCheck.js): its chat on the right of My work ---------- */
+
+.work-split {
+  display: flex;
+}
+
+.work-split > .work-content {
+  flex: 1;
+  min-width: 0;
+}
+
+/* As on the Desktop page, the page is as high as the window and the list and the chat scroll each on their own. The
+   bars at the top and at the bottom then cover neither the header nor the input of the chat. */
+.work-page.work-page-split {
+  height: 100%;
+}
+
+.work-page.work-page-split > .work-split {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.work-page-split .work-split > .work-content {
+  overflow-y: auto;
+}
+
+/* At least 45% of the width, and in a wide window all that the list (1080px and its padding) does not use */
+.work-check-chat {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: max(min(640px, 45%), 100% - 1112px);
+  border-left: 1px solid var(--work-line);
+  background: var(--work-panel);
+}
+
+.work-check-chat > .chat {
+  flex: 1;
+}
+
+/* A narrow window: the chat stands under the list, and the whole page scrolls */
+@media (max-width: 900px) {
+  .work-page.work-page-split {
+    height: auto;
+  }
+
+  .work-page.work-page-split > .work-split {
+    flex: 1 0 auto;
+    flex-direction: column;
+  }
+
+  .work-page-split .work-split > .work-content {
+    overflow-y: visible;
+  }
+
+  .work-check-chat {
+    width: auto;
+    height: 80vh;
+    border-top: 1px solid var(--work-line);
+    border-left: 0;
+  }
+}
+
+/* The prompt names every active task, so the dialog is wider and the prompt taller than usual */
+.work-dialog:has(.work-check-dialog) {
+  width: min(900px, calc(100vw - 32px));
+}
+
+.work-check-dialog {
+  display: grid;
+  gap: 12px;
+}
+
+.work-check-fields {
+  display: grid;
+  gap: 8px;
+}
+
+.work-check-fields textarea {
+  height: 40vh;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+}
+
+.work-check-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
 }

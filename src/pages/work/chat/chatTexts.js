@@ -1,4 +1,4 @@
-import { countOf } from '../workTexts';
+import { countOf, describeAge } from '../workTexts';
 
 export const MODES = [
   {
@@ -24,6 +24,20 @@ export const MODES = [
 ];
 
 export const nameOfMode = mode => MODES.find(({ id }) => id === mode)?.name || mode;
+
+// Only for an older runner or backend that does not tell the effort of the user's Claude settings
+export const DEFAULT_EFFORT = 'xhigh';
+
+/** The same choice as Claude Code makes: the effort set for the model, else the general one. */
+export const defaultEffortOf = (efforts, model) => efforts?.byModel?.[model] || efforts?.effort || DEFAULT_EFFORT;
+
+export const EFFORTS = [
+  { id: 'low', name: 'Low', explanation: 'Thinks little. Fast and cheap, for simple questions and small changes.' },
+  { id: 'medium', name: 'Medium', explanation: 'Thinks a bit. The usual effort of Opus 5.5 without this setting.' },
+  { id: 'high', name: 'High', explanation: 'Thinks carefully. Good for most work.' },
+  { id: 'xhigh', name: 'Extra high', explanation: 'Thinks longer, for hard problems.' },
+  { id: 'max', name: 'Max', explanation: 'Thinks as long as it needs. The slowest, and it uses the most tokens.' },
+];
 
 // ---------- State of the session ----------
 
@@ -139,4 +153,15 @@ export function describeRule(rule) {
   const start = command[1].match(/^([\s\S]*?)(?::| )\*$/);
   if (start && !start[1].includes('*')) return withScope(`Commands that start with "${start[1]}"`);
   return command[1].includes('*') ? rule : withScope(`Exactly the command "${command[1]}"`);
+}
+
+// ---------- Background tasks ----------
+
+const TASK_LABELS = { local_agent: 'Agent', remote_agent: 'Cloud agent', local_bash: 'Command', monitor: 'Monitor', local_workflow: 'Workflow' };
+
+/** One line about a task that runs in the background, for example an agent: { label, title, details }. */
+export function describeBackgroundTask({ type, agentType, description, toolUses, lastTool, summary, startedAt }, now) {
+  const work = toolUses ? `${countOf(toolUses, 'tool use')}${lastTool ? `, last ${lastTool}` : ''}` : '';
+  const details = [agentType && agentType !== 'general-purpose' ? agentType : '', work, `started ${describeAge(startedAt, now)}`];
+  return { label: TASK_LABELS[type] || 'Task', title: summary || description || 'No description', details: details.filter(Boolean).join(' · ') };
 }

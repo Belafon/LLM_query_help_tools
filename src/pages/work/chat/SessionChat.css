@@ -482,6 +482,33 @@
   margin-left: auto;
 }
 
+/* ---------- Tasks in the background ---------- */
+
+.chat-background > ul {
+  margin: 2px 0 0;
+  padding: 0 0 0 18px;
+  list-style: none;
+}
+
+.chat-background li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 1px 0;
+}
+
+.chat-background li > * {
+  flex: none;
+}
+
+.chat-background li > .chat-background-title {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---------- What Claude asks ---------- */
 
 .chat-request {
@@ -663,6 +690,21 @@
   position: relative;
 }
 
+/* Several pickers in one row: every list opens from the start of the row, so none sticks out of a narrow chat */
+.chat-prompt-end,
+.start-settings {
+  position: relative;
+}
+
+.chat-prompt-end .chat-mode,
+.start-settings .chat-mode {
+  position: static;
+}
+
+.work-page .chat-mode-note {
+  margin: 4px 12px 6px;
+}
+
 .chat-mode-list {
   position: absolute;
   z-index: 2;
@@ -712,4 +754,33 @@
   .chat-prompt {
     max-width: 94%;
   }
+}
+
+/* ---------- The context of a prompt from the Sessions page (Message.js), folded ---------- */
+
+.chat-context {
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.12);
+  font-size: 13px;
+}
+
+.work-page .chat-prompt .chat-context-toggle {
+  color: #9cc9ee;
+}
+
+.chat-context-toggle::after {
+  content: ' ▸';
+}
+
+.chat-context-toggle[aria-expanded='true']::after {
+  content: ' ▾';
+}
+
+.chat-context-text {
+  max-height: 320px;
+  margin-top: 6px;
+  overflow-y: auto;
+  color: #b8cde0;
+  white-space: pre-wrap;
 }

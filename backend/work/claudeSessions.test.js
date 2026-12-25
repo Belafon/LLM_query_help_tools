@@ -75,6 +75,23 @@ test('a long answer is shortened', async t => {
   assert.equal((await files.readOne()).lastAnswer.length, 400);
 });
 
+test('the last question is one short line, with pasted text only named', async t => {
+  const files = setUp(t);
+  files.write(prompt(0, 'First'), answer('a', 1));
+  const pasted = 'I also dont get these:\n\n<pasted_content id="9">\nOpen in a terminal\nHide the chat\n</pasted_content id="9">\n\n ... can they go?';
+  files.append(prompt(2, [{ type: 'text', text: pasted }, { type: 'text', text: '<system-reminder>The IDE has a file open</system-reminder>' }]), answer('b', 3));
+  // Claude Code's own lines and an interruption are not questions
+  files.append(prompt(4, '[Request interrupted by user]'), prompt(4, '<task-notification>Done</task-notification>'), prompt(5, 'Meta', { isMeta: true }));
+  const session = await files.readOne();
+  assert.deepEqual([session.lastQuestion, session.lastQuestionAt], ['I also dont get these: [pasted text] ... can they go?', at(2)]);
+
+  files.append(prompt(6, '<command-name>/task-flow</command-name><command-args>4411</command-args>'));
+  assert.equal((await files.readOne()).lastQuestion, '/task-flow 4411');
+  files.append(prompt(7, `Long\n\n${'z'.repeat(400)}`));
+  const long = (await files.readOne()).lastQuestion;
+  assert.deepEqual([long.length, long.startsWith('Long z'), long.endsWith('…')], [300, true, true]);
+});
+
 test('subagents, error messages and unknown lines change nothing', async t => {
   const files = setUp(t);
   files.write(prompt(0, 'Go'), answer('a', 1, { read: 100 }));
@@ -226,15 +243,32 @@ test('a prompt is only what the user typed', () => {
   assert.equal(readPrompt('<pasted_content id="1">table</pasted_content> explain'), 'table explain');
   assert.equal(readPrompt('<task-notification>\n<task-id>1001</task-id>\n</task-notification>'), '');
   assert.equal(readPrompt('[Request interrupted by user]'), '');
+  // The background of a library folder from the Sessions page names other sessions and their tasks
+  assert.equal(readPrompt('<session-library-context>\n- "Fix #4279" (id a)\n</session-library-context>\n\nCheck #4351'), 'Check #4351');
   assert.equal(readPrompt(undefined), '');
 });
 
 test('only sessions with a process are open', () => {
   const agents = parseAgents(JSON.stringify([
-    { pid: 1, sessionId: 'a', status: 'busy' }, { pid: 2, sessionId: 'b', status: 'idle' }, { sessionId: 'c', kind: 'background', state: 'blocked' },
+    { pid: 1, sessionId: 'a', status: 'busy' }, { pid: 2, sessionId: 'b', status: 'waiting' }, { sessionId: 'c', kind: 'background', state: 'blocked' },
     { pid: 3, sessionId: 'a', status: 'idle' }
   ]));
-  assert.deepEqual([...agents], [['a', { isBusy: true, pids: [1, 3] }], ['b', { isBusy: false, pids: [2] }]]);
+  assert.deepEqual([...agents], [['a', { isBusy: true, isWaiting: false, pids: [1, 3] }], ['b', { isBusy: false, isWaiting: true, pids: [2] }]]);
+});
+
+test('an error of the API stops a session until somebody writes or Claude answers again', async t => {
+  const files = setUp(t);
+  const stoppedAt = async lines => {
+    files.write(...lines);
+    const { sessions: [session] } = await createTranscriptReader(files.root)([FOLDER]);
+    return session.stoppedAt;
+  };
+  const limit = answer('e', 3, { text: 'You have hit your limit', model: '<synthetic>', stop: 'stop_sequence', isApiErrorMessage: true });
+  const start = [prompt(1, 'Fix it'), answer('a', 2), limit];
+  assert.equal(await stoppedAt(start), at(3));
+  assert.equal(await stoppedAt([...start, prompt(4, '<task-notification>A task ended</task-notification>')]), at(3));
+  assert.equal(await stoppedAt([...start, prompt(4, 'Go on')]), null);
+  assert.equal(await stoppedAt([...start, answer('b', 4)]), null);
 });
 
 test('a busy session works only when its turn or one of its subagents still runs', async t => {
@@ -262,4 +296,26 @@ test('a busy session works only when its turn or one of its subagents still runs
   assert.deepEqual(await stateOf(busy), [true, true, true]);
   fs.utimesSync(subagent, now / 1000 - 3600, now / 1000 - 3600);
   assert.deepEqual(await stateOf(busy), [true, false, true]);
+});
+
+test('without folders the transcripts of all project folders are read', async t => {
+  const files = setUp(t);
+  files.write(prompt(0, 'Go'));
+  fs.mkdirSync(path.join(files.root, 'H--other-place'), { recursive: true });
+  fs.writeFileSync(path.join(files.root, 'H--other-place', 'two.jsonl'), toLines([prompt(1, 'Elsewhere')]));
+  const { sessions } = await createTranscriptReader(files.root)(null);
+  assert.deepEqual(sessions.map(session => session.id).sort(), ['one', 'two']);
+});
+
+test('a session keeps its first five prompts, short and without repeats, and when it started', async t => {
+  const files = setUp(t);
+  files.write(
+    { type: 'file-history-snapshot', snapshot: {} },
+    prompt(1, 'First  one'), answer('a', 2), prompt(3, 'First one'), prompt(4, 'x'.repeat(300)),
+    prompt(5, 'Three'), prompt(6, 'Four'), prompt(7, 'Five'), prompt(8, 'Six')
+  );
+  const session = await files.readOne();
+  assert.equal(session.startedAt, at(1));
+  assert.deepEqual(session.prompts.map(text => text.length), [9, 200, 5, 4, 4]);
+  assert.ok(session.prompts[1].endsWith('…'));
 });

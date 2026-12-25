@@ -1,0 +1,105 @@
+/* ---------- Comment threads ---------- */
+
+.review-threads {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--work-line-soft);
+}
+
+.review-thread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--work-line-soft);
+}
+
+.review-thread:last-child {
+  border-bottom: 0;
+}
+
+.work-page .review-thread-text {
+  flex: 1 1 320px;
+  max-width: 75ch;
+  color: var(--work-text);
+}
+
+.work-page .review-thread-text:hover {
+  color: var(--work-strong);
+}
+
+.review-thread-text q {
+  color: var(--work-muted);
+  font-style: italic;
+}
+
+.review-thread-end {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  /* A long file path must stay inside the card */
+  min-width: 0;
+}
+
+.review-thread-end a:hover {
+  text-decoration: none;
+}
+
+.review-file {
+  min-width: 0;
+  font-family: var(--work-mono, ui-monospace, monospace);
+  font-size: 12px;
+  color: var(--work-muted);
+  overflow-wrap: anywhere;
+}
+
+.work-page .review-resolved-toggle {
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--work-muted);
+}
+
+.review-threads-resolved .review-thread-text {
+  color: var(--work-muted);
+}
+
+/* The text opens the conversation, so it is a button that looks like the text */
+.work-page button.review-thread-text {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.work-page button.review-thread-text[aria-expanded='true'] {
+  color: var(--work-strong);
+}
+
+/* ---------- The whole conversation of a thread ---------- */
+
+.review-thread-detail {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  max-width: 90ch;
+  margin: 6px 0 4px;
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--work-line);
+}
+
+.review-comment {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

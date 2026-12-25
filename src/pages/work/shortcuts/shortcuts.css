@@ -19,7 +19,7 @@
   min-height: 100%;
 }
 
-.work-page > .work-content {
+.work-page > .work-split {
   flex: 1 0 auto;
 }
 
@@ -57,7 +57,7 @@
 }
 
 /* The bars at the top and at the bottom must not cover what gets the focus */
-.work-page > .work-content :is(a, button),
+.work-page .work-content :is(a, button),
 .work-dialog :is(button, input, select, textarea) {
   scroll-margin-block: 70px;
 }

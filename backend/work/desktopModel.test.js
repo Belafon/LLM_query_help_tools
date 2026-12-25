@@ -25,7 +25,7 @@ const copy = (name, branchName, { repo = 'api-repo', desktop = 'Main', submodule
 });
 const session = (id, desktop, title, extra = {}) => ({
   id, cwd: `C:\\work\\${desktop}`, title: `Session ${id}`, titleNumbers: [].concat(title), firstPromptNumbers: [], numberCounts: new Map(), worktrees: [], createdBranches: [],
-  workFolders: [], tokens: 5, cacheWarmUntil: null, lastActivityAt: '2026-01-01T00:00:00Z', lastAnswer: 'Done', isOpen: false, isWorking: false, ...extra
+  workFolders: [], tokens: 5, cacheWarmUntil: null, lastActivityAt: '2026-01-01T00:00:00Z', lastAnswer: 'Done', lastQuestion: 'Fix it', lastQuestionAt: '2026-01-01T00:00:00Z', isOpen: false, isWorking: false, ...extra
 });
 
 function build({ active = [], notStarted = [], related = {}, ...rest }) {
@@ -78,10 +78,33 @@ test('each desktop suggests its best not-started task, and no task twice', () =>
     related: { 1011: [1002], 1012: [1002] }
   });
   assert.deepEqual(desktops.map(desktop => [desktop.tasks.map(entry => entry.key), desktop.suggestedNext]), [
-    [['1001'], null],
+    [['1001'], { key: '1013', title: 'Task 1013', onlyRepo: null, reason: 'No other task that waits and can start here is more important' }],
     [['1002'], { key: '1011', title: 'Task 1011', onlyRepo: 'Api', reason: 'The related task #1002 is active on this desktop' }],
     [[], { key: '1010', title: 'Task 1010', onlyRepo: null, reason: 'This desktop has no active task' }]
   ]);
+});
+
+test('a more important task wins over one that belongs to the desktop, which wins only at the same priority', () => {
+  const { desktops } = build({
+    active: [task('1001'), task('1002'), task('1003')],
+    notStarted: [task('1010', { priority: 8 }), task('1011', { priority: 8 }), task('1012', { priority: 8 }), task('1020', { priority: 1 })],
+    // 1003 and 1020 have sessions in desktop 3's folder, and 1012 belongs to desktop 2
+    sessions: [session('a', 'Main', 1001), session('b', 'Main2', [1002, 1012]), session('c', 'Main3', [1003, 1020])]
+  });
+  assert.deepEqual(desktops.map(desktop => [desktop.number, desktop.suggestedNext.key, desktop.suggestedNext.reason]), [
+    [1, '1010', 'This desktop has the fewest active tasks'],
+    [2, '1012', 'Its Claude session runs in this desktop\'s folder'],
+    [3, '1011', 'Priority 8. No other task that waits and can start here is more important']
+  ]);
+});
+
+test('a task that DevOps still calls new, but that has a PR, is never suggested', () => {
+  const { desktops } = build({
+    active: [task('1001')],
+    notStarted: [task('1010', { priority: 8, pullRequests: [pullRequest(7, 'Web', 'feature/1010-x')] }), task('1011', { priority: 5 })],
+    sessions: [session('a', 'Main', [1001, 1010])]
+  });
+  assert.deepEqual(desktops.map(desktop => desktop.suggestedNext?.key).filter(Boolean), ['1011']);
 });
 
 test('PRs, own branches and repo copies become one row per repo and branch, in the order of the repos', () => {
@@ -123,7 +146,8 @@ test('a session shows its folder, its repos and whether its cache is warm', () =
   assert.deepEqual(sessions[0], {
     id: 'a', title: 'Session a', cwd: 'C:\\work\\Main3', folder: 'Main3', desktopNumber: 3, repos: ['Lib'], tokens: 478000,
     cache: { isWarm: true, warmUntil: '2026-01-02T10:20:00.000Z' }, isOpen: true, isWorking: false,
-    lastActivityAt: '2026-01-02T09:00:00Z', lastAnswer: 'Done', linkedBecause: 'The title of the session names #1001'
+    lastActivityAt: '2026-01-02T09:00:00Z', lastQuestion: 'Fix it', lastQuestionAt: '2026-01-01T00:00:00Z',
+    linkedBecause: 'The title of the session names #1001'
   });
   assert.deepEqual([sessions[1].repos, sessions[1].cache.isWarm], [['Api', 'Web'], false]);
 });

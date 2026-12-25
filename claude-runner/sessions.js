@@ -14,7 +14,7 @@ function readSavedSessions(file, log) {
   }
 }
 
-// `services` are { query, listOpenSessions, projectsDir, readDefaultMode, extraOptions, idleMs, log }
+// `services` are { query, listOpenSessions, projectsDir, readDefaultMode, readEffortSettings, extraOptions, idleMs, log }
 function createSessions({ file, ...services }) {
   const sessions = new Map();
 

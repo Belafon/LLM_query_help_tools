@@ -30,7 +30,8 @@ function onSessionStart(session) {
 
 // A mentioned task is not linked. "Same bug as in #4351?" does not mean that the session works on it.
 function onPrompt({ workspace, tasks, sessionId, linkedTasks }, { prompt }) {
-  const typedText = String(prompt).replace(/<(task-notification|system-reminder)\b[\s\S]*?(<\/\1>|$)/g, '');
+  // The background from the Sessions page names the tasks of other sessions
+  const typedText = String(prompt).replace(/<(task-notification|system-reminder|session-library-context)\b[\s\S]*?(<\/\1>|$)/g, '');
   const named = new Set(findTaskNumbers(typedText).map(number => findTask(tasks, number)).filter(Boolean));
   if (named.size > MAX_TASKS_IN_PROMPT) return null;
   const mentioned = [...named].filter(task => !linkedTasks.includes(task) && !isRefused(task, sessionId));

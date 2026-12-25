@@ -1,5 +1,5 @@
 // One WebSocket of the page. It shows one session at a time.
-const { MODES } = require('./claudeOptions');
+const { MODES, EFFORTS } = require('./claudeOptions');
 const UserError = require('./userError');
 const { isUuid } = require('./uuid');
 
@@ -19,11 +19,17 @@ function checkMode(mode) {
   return mode;
 }
 
+function checkEffort(effort) {
+  if (!EFFORTS.includes(effort)) throw new UserError('This effort is not known.');
+  return effort;
+}
+
 const COMMANDS = {
   prompt: (session, message) => session.prompt(checkPrompt(message)),
   answer: (session, message) => session.answer(message.requestId, message),
   stop: session => session.stop(),
   mode: (session, message) => session.setMode(checkMode(message.mode)),
+  effort: (session, message) => session.setEffort(checkEffort(message.effort)),
   close: session => session.close()
 };
 
@@ -44,7 +50,7 @@ function connectPage(socket, { sessions, isAllowedFolder, log }) {
   async function open({ sessionId, cwd }) {
     leave();
     const known = sessions.get(sessionId);
-    if (!known && !await isAllowedFolder(cwd)) throw new UserError('This folder does not belong to a workspace.', 403);
+    if (!known && !await isAllowedFolder(cwd, { sessionId })) throw new UserError('This folder does not belong to a workspace.', 403);
     const session = sessions.open(sessionId, cwd);
     const { messages, hasOlder } = await session.readNewestMessages();
     // From here on nothing is awaited, so no live message gets lost between the history and the first event

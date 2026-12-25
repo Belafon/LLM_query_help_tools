@@ -13,15 +13,28 @@ export function describeAge(isoTime, now) {
   return hours < 24 ? `${countOf(hours, 'hour')} ago` : `${countOf(Math.floor(hours / 24), 'day')} ago`;
 }
 
-/** Counts the remaining time itself, because the answer of the backend can be a minute old. */
+/** 191322 becomes "191k", 1250000 "1.3M". */
+export function shortTokens(tokens) {
+  if (tokens >= 1e6) return `${(tokens / 1e6).toFixed(1).replace(/\.0$/, '')}M`;
+  return tokens >= 1000 ? `${Math.round(tokens / 1000)}k` : String(tokens);
+}
+
+/**
+ * Counts the remaining time itself, because the answer of the backend can be a minute old.
+ * "text" is short for a label, "detail" says the whole cost for its tooltip.
+ */
 export function describeCache({ cache, tokens }, now) {
   const minutesLeft = cache?.warmUntil ? (new Date(cache.warmUntil).getTime() - now) / 60000 : 0;
   if (minutesLeft > 0) {
     const minutes = minutesLeft < 1 ? 'less than 1' : Math.floor(minutesLeft);
-    return { isWarm: true, text: `Cache is warm for ${minutes} more min` };
+    return { isWarm: true, text: `Cache is warm for ${minutes} more min`, detail: '' };
   }
-  const cost = tokens ? `, the next prompt sends ${tokens.toLocaleString('en-US')} tokens` : '';
-  return { isWarm: false, text: `Cache is gone${cost}` };
+  if (!tokens) return { isWarm: false, text: 'Cache is gone', detail: '' };
+  return {
+    isWarm: false,
+    text: `Cache is gone, ${shortTokens(tokens)} tokens`,
+    detail: `The next prompt sends all ${tokens.toLocaleString('en-US')} tokens of the conversation again`,
+  };
 }
 
 /** "XS-S" becomes "XS-S (extra small to small)". */
@@ -50,6 +63,13 @@ export function describeMoment(isoTime) {
 /** The states of all DevOps tasks that are done together, usually just one: "Active" or "Active and Review". */
 export const describeStates = items => [...new Set(items.map(item => item.state))].join(' and ');
 
+/** For a task that has not started by its state: "Has PR 2954, but DevOps still says New". Empty without a PR. */
+export function describeStateBehind({ pullRequests = [], items }) {
+  if (!pullRequests.length) return '';
+  const names = `${pullRequests.length === 1 ? 'PR' : 'PRs'} ${pullRequests.map(({ id }) => id).join(', ')}`;
+  return `Has ${names}, but DevOps still says ${describeStates(items)}`;
+}
+
 const MAX_TURN_LENGTH = 120;
 const MAX_SUBTASK_LENGTH = 60;
 
@@ -64,9 +84,10 @@ export function describeSubtask({ subtask, subtaskTitle }) {
 /** What the statuses ask from the user is more exact than what the pull requests tell. */
 export const isTurnInStatus = ({ openNeeds = [], isStatusMaybeOld }) => openNeeds.length > 0 && !isStatusMaybeOld;
 
+/** "askedIn" is the session in which the user answers, or null. */
 export function findTurn(task) {
   if (!isTurnInStatus(task)) return task.turn;
   const [newest, ...others] = task.openNeeds;
   const more = others.length > 0 ? ` (and ${others.length} more)` : '';
-  return { who: 'you', text: `Needs you: ${shorten(newest.text, MAX_TURN_LENGTH)}${more}` };
+  return { who: 'you', text: `Needs you: ${shorten(newest.text, MAX_TURN_LENGTH)}${more}`, askedIn: newest.askedIn || null };
 }

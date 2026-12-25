@@ -1,6 +1,7 @@
 import React, { memo, useState } from 'react';
 import { describeMoment } from '../workTexts';
 import ChatMarkdown from './ChatMarkdown';
+import { splitLibraryContext } from './libraryContext';
 import ToolLine from './ToolLine';
 
 const LONG_PROMPT = { characters: 1500, lines: 16 };
@@ -11,7 +12,20 @@ function shortenPrompt(text) {
   return `${lines.slice(0, LONG_PROMPT.lines).join('\n').slice(0, LONG_PROMPT.characters).trimEnd()}…`;
 }
 
-const PromptText = ({ text }) => {
+/** Folded, because it is long and the user did not write it. */
+const LibraryContext = ({ text }) => {
+  const [isOpen, setIsOpen] = useState(false);
+  return (
+    <div className="chat-context">
+      <button type="button" className="work-link chat-context-toggle" aria-expanded={isOpen} onClick={() => setIsOpen(!isOpen)}>
+        Context given to Claude
+      </button>
+      {isOpen && <p className="chat-context-text">{text}</p>}
+    </div>
+  );
+};
+
+const PlainPromptText = ({ text }) => {
   const [isWhole, setIsWhole] = useState(false);
   const shortText = shortenPrompt(text);
   return (
@@ -24,6 +38,19 @@ const PromptText = ({ text }) => {
       )}
     </>
   );
+};
+
+const PromptText = ({ text: wholeText }) => {
+  const { context, text } = splitLibraryContext(wholeText);
+  if (context) {
+    return (
+      <>
+        <LibraryContext text={context} />
+        {text && <PlainPromptText text={text} />}
+      </>
+    );
+  }
+  return <PlainPromptText text={text} />;
 };
 
 /** "note" says what happens with the prompt, for example that it is still being sent. */

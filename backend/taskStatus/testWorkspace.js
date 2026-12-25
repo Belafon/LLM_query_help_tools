@@ -37,7 +37,8 @@ function createCockpit(test, taskSettings = null) {
 }
 
 function environment(cockpit, extra = {}) {
-  const { CLAUDE_PROJECT_DIR, TASK_STATUS_OFF, ...inherited } = process.env;
+  // The tests may run inside a Claude session, which has its own id
+  const { CLAUDE_PROJECT_DIR, TASK_STATUS_OFF, CLAUDE_CODE_SESSION_ID, ...inherited } = process.env;
   return { ...inherited, TASK_STATUS_FOLDER: cockpit.root, ...extra };
 }
 

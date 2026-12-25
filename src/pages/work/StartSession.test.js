@@ -15,7 +15,7 @@ test('after the task moved, a changed prompt is not started on the new desktop, 
   Object.defineProperty(window, 'crypto', { value: { randomUUID: () => 'id' }, configurable: true });
   fetchSessionStart.mockResolvedValueOnce(infoFor(3)).mockResolvedValue(infoFor(4));
   startSession.mockRejectedValueOnce(Object.assign(new Error('The task is on another desktop now.'), { isConflict: true }));
-  startSession.mockResolvedValue('session-1');
+  startSession.mockResolvedValue({ sessionId: 'session-1', title: 'One' });
   const onStarted = jest.fn();
   render(<StartSession task={{ key: '1', title: 'One' }} preset={{ subtask: '' }} onTouch={() => {}} onStarted={onStarted} onShowStarted={() => {}} />);
 
@@ -29,6 +29,6 @@ test('after the task moved, a changed prompt is not started on the new desktop, 
 
   fireEvent.click(screen.getByText('Start Claude'));
   await waitFor(() => expect(onStarted).toHaveBeenCalledTimes(1));
-  expect(startSession.mock.calls[1][2]).toMatchObject({ desktop: 4, prompt: 'Test database: Test4' });
+  expect(startSession.mock.calls[1][2]).toMatchObject({ model: 'claude-opus-5-6', desktop: 4, prompt: 'Test database: Test4', choice: 'full' });
   expect(sessionStorage.getItem('workChat.startPrompts.project.1..full')).toBe('{}');
 });

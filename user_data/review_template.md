@@ -9,6 +9,15 @@ below so labels get their colors and the table of contents works.
 **Reader.** Ondřej reads the report without knowing the code. Explain in plain words,
 with a concrete example (one record, its value before and after) instead of code. Short
 sentences, small tables, no long paragraphs. Explain a technical term the first time.
+Write the report, then re-read it and cut what is repeated, unclear or not needed.
+
+**Text posted to DevOps** (new comments, replies, the suggested reply in `Needs you`) has a
+different reader: the PR author and the reviewer, who know the code. Keep it short and simple
+(KISS): as short as the issue allows, with no fixed limit, and every sentence needed. The plain-words
+explanation stays in this report. Agents write each post down first, then re-read it and cut
+what is unclear or not needed (the rules are in the `my-post-review-comment` skill, Step 4).
+Never post a merge order or dependency that the PR description already states, also through
+the PR it depends on.
 
 **Headings** build the clickable table of contents, so use them only like this:
 
@@ -63,7 +72,8 @@ so the `Needs you` bullet must say which thread to keep open. Never write "resol
 **Links.** Always `[text](url)`: PRs by title, threads by id, work items as `#1234 title`.
 Never paste bare URLs.
 
-**What each agent returns** (the report can only show what the agents report), as a list:
+**What each agent returns** (the report can only show what the agents report). All agents use
+KISS (keep it short and simple), in what they post and in what they return. Return it as a list:
 - per thread: id, link, one-line issue, verdict label, result label, commit id if pushed,
   and for `Needs you` the question, options and recommendation;
 - for PRs Ondřej reviews: every active thread, including ones without any reply, and the
@@ -91,6 +101,22 @@ Before starting agents, check every listed thread in DevOps:
 | Active, new comment by Ondřej (he decided) | Drop the entry; it is `Waiting` for the reviewer like any thread with his reply |
 | Active, new comment by someone else | Drop the entry and process the thread normally (it has new information) |
 | Resolved, closed or won't fix | Drop the entry |
+
+**Sent decisions** — `user_data/reviews/decisions.json` lists the decisions Ondřej typed into
+the Review Viewer and sent to a Claude session (`thread`, `text`, `sessionTitle`, `sentAt`).
+A thread with a sent decision and no new comment in DevOps yet is being worked on: run no
+agent for it, keep it in `Needs you` with `Since` as before, and write
+"Decision sent <date> to <session>: <text>" as its recommendation. Once the session has
+replied in the thread, the rules above apply again (his reply means `Waiting`).
+An entry without `thread` is a decision on a `Needs you` row that had no thread (`pr`, and
+`topic` = the row's question): keep that row in `Needs you` the same way until the PR shows
+the decision carried out (a new comment, a linked work item, a new push), then drop it.
+
+The viewer adds a decision box to every `Needs you` table row that links a PR or a thread, so
+keep the columns `#`, `Question` and `Recommendation` with these exact names. The box goes into
+the block whose heading ends with `(Needs you <#>)`, else the thread's block, else the PR's
+section. A row without a thread gets the text of that block in its prompt, so the block must
+say everything a session needs to carry out the decision (e.g. the suggested comment).
 
 After the round, add every thread that ended as `Needs you` or `OK to resolve` with
 `recordedAt` = now and `firstReported` = the new report's file name, and write the file back.

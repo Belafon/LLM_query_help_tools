@@ -4,14 +4,20 @@ import { readOpenSession, saveOpenSession } from './chat/chatStorage';
 import { hasSessions, sessionsOf } from './taskSessions';
 
 // "session" in the address is the id of a session or one of these words.
-const NEW_SESSION = 'new';
+export const NEW_SESSION = 'new';
 const HIDDEN = 'none';
+
+const newestSessionOf = task => sessionsOf(task).reduce(
+  (newest, session) => (!newest || Date.parse(session.lastActivityAt) > Date.parse(newest.lastActivityAt) ? session : newest),
+  null,
+);
 
 /**
  * What the chat column shows for the selected task. It is in the address, so it survives a reload.
  * "view.kind" is "session", "unknownSession", "newSession" (the user asked for it) or "offer" (the task has no
  * session yet). Without "view" the column is hidden. "task" can be null. "isElsewhere" tells that the address names
  * another task than the shown one, and then its session is not for this task.
+ * An address without a session shows the newest session of the task. "none" hides the column.
  */
 export default function useOpenChat(task, isElsewhere) {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -43,12 +49,17 @@ export default function useOpenChat(task, isElsewhere) {
     if (!task || wanted === HIDDEN) return null;
     if (wanted === NEW_SESSION) return { kind: 'newSession', preset: startPreset || {} };
     if (wanted) return session ? { kind: 'session', session } : { kind: 'unknownSession' };
-    return isElsewhere || hasSessions(task) ? null : { kind: 'offer', preset: {} };
+    if (isElsewhere) return null;
+    // An older backend does not send the folder, and the chat needs it
+    const newest = newestSessionOf(task);
+    if (newest?.cwd) return { kind: 'session', session: newest };
+    return hasSessions(task) ? null : { kind: 'offer', preset: {} };
   };
+  const view = findView();
 
   return {
-    view: findView(),
-    openSessionId: session?.id,
+    view,
+    openSessionId: view?.kind === 'session' ? view.session.id : undefined,
     openSession: ({ id }) => show(id),
     /** "preset" is { choice, subtask, question }: what the form contains at the beginning. */
     openNewSession: preset => show(NEW_SESSION, { state: preset }),
@@ -60,7 +71,7 @@ export default function useOpenChat(task, isElsewhere) {
       remember(started);
       show(started.id, { replace: true });
     },
-    hide: () => show(hasSessions(task) ? null : HIDDEN),
+    hide: () => show(HIDDEN),
     /** The value for the address of another task: the chat stays open when its session belongs to that task, too. */
     sessionFor: otherTask => {
       const isSameTask = otherTask.key === task?.key;

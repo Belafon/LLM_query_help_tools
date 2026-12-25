@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
+import CleanupDialog from './CleanupDialog';
 import { RadioChoice, TextField } from './DialogFields';
+import { NEW_SESSION } from './useOpenChat';
 import useSave from './useSave';
+import { sendSelection } from './useSelectionChannel';
 import { useWork } from './WorkActions';
 import { changeState, fetchTask } from './workApi';
 import WorkDialog from './WorkDialog';
@@ -28,10 +31,12 @@ function describeDesktops(activeCounts, suggestion) {
 
 /**
  * Asks before the state changes in DevOps. "shownTask" is the task as the page showed it, so a change that
- * somebody else made in the meantime is noticed.
+ * somebody else made in the meantime is noticed. With "isFinish" it sets the task to Resolved and then opens the
+ * clean-up of its files right away.
  */
-const ChangeStateDialog = ({ shownTask, state, onClose }) => {
-  const { workspace, activeCounts } = useWork();
+const ChangeStateDialog = ({ shownTask, state: wantedState, isFinish = false, onClose }) => {
+  const state = isFinish ? 'Resolved' : wantedState;
+  const { workspace, activeCounts, openDialog } = useWork();
   const { save, progress, failure } = useSave();
   // Becomes null when no task has this key any more, for example after only one of two joined tasks was changed.
   const [task, setTask] = useState(shownTask);
@@ -57,16 +62,23 @@ const ChangeStateDialog = ({ shownTask, state, onClose }) => {
   };
   const confirm = async () => {
     if (!await save(sendState)) return;
+    // The repo copies, branches and folders of the task are what is left of it
+    if (isFinish) {
+      openDialog(CleanupDialog, { task: { id: key, title: shownTask.title } });
+      return;
+    }
+    // Work on it starts with a session: the windows of that desktop open the form for one, as if "New session" was pressed
+    if (isStarting) sendSelection(workspace, desktop, key, NEW_SESSION);
     onClose({
       text: `${names} ${task.items.length > 1 ? 'are' : 'is'} now ${state} in DevOps.`,
-      link: isStarting && { to: desktopPath(workspace, desktop, key), text: `Open it on desktop ${desktop}` },
+      link: isStarting && { to: desktopPath(workspace, desktop, key, NEW_SESSION), text: `Open it on desktop ${desktop}` },
     });
   };
 
   return (
     <WorkDialog
-      title={`Set ${names} to ${state} in DevOps?`}
-      confirmLabel={task && `Set to ${state} in DevOps`}
+      title={isFinish ? `Finish ${names}?` : `Set ${names} to ${state} in DevOps?`}
+      confirmLabel={task && (isFinish ? 'Set to Resolved and clean up' : `Set to ${state} in DevOps`)}
       onConfirm={confirm}
       progress={progress}
       failure={failure}
@@ -83,7 +95,14 @@ const ChangeStateDialog = ({ shownTask, state, onClose }) => {
               </li>
             ))}
           </ul>
+          {isFinish && shownTask.status?.now && <p>Its status: {shownTask.status.now}</p>}
           <p>{CONSEQUENCES[state]}</p>
+          {isFinish && (
+            <p>
+              It leaves its desktop. Then this window lists its repo copies, local branches and folders on this PC, and you choose
+              what to delete.
+            </p>
+          )}
           {isStarting && (
             <RadioChoice
               legend="Desktop where you work on it"

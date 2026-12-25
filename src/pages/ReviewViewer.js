@@ -1,9 +1,12 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useContext, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import remarkReview, { TOC_LABEL_PRIORITY, labelColor } from './remarkReview';
+import remarkReview, { TOC_LABEL_PRIORITY, decisionKeyOf, labelColor } from './remarkReview';
 import { BACKEND_URL } from '../config/backend';
+import { ReviewDecision, ReviewDecisionContext } from './ReviewDecision';
+import ReviewChatPanel from './ReviewChatPanel';
+import './reviewLabels.css';
 import './ReviewViewer.css';
 
 // How often the review folder is checked for new or updated reports (agents may still be writing them)
@@ -12,8 +15,7 @@ const FILES_OPEN_KEY = 'reviewViewer.filesOpen';
 
 const formatTime = (mtime) => new Date(mtime).toLocaleString();
 
-const scrollToHeading = (id) => {
-  const el = document.getElementById(id);
+const scrollToElement = (el) => {
   if (!el) return;
   el.scrollIntoView({ behavior: 'smooth', block: 'start' });
   // Briefly highlight the target, so it is easy to spot after the jump
@@ -21,6 +23,46 @@ const scrollToHeading = (id) => {
   void el.offsetWidth;
   el.classList.add('jump-flash');
 };
+
+const scrollToHeading = (id) => scrollToElement(document.getElementById(id));
+
+// Where a report writes about one PR (?pr=2956 from the work pages): its "###" part, else its row in a task table
+function findPullRequestPart(article, pullRequestId) {
+  const isLinkToPr = a => new RegExp(`/pullrequest/${pullRequestId}(?!\\d)`).test(a.href) && !/discussionId=/.test(a.href);
+  const isInPassing = el => el.closest('.section-needs-you, .section-important-changes');
+  const heading = [...article.querySelectorAll('h3[id]')].find(h => !isInPassing(h) && [...h.querySelectorAll('a[href]')].some(isLinkToPr));
+  if (heading) return heading;
+  const link = [...article.querySelectorAll('a[href]')].find(a => !isInPassing(a) && isLinkToPr(a));
+  return link ? link.closest('tr') || link : null;
+}
+
+// A "Needs you" row whose decision was already sent gets a mark
+function TableRow({ node, ...props }) {
+  const { decisions } = useContext(ReviewDecisionContext);
+  const key = props['data-decision-key'];
+  const isSent = Boolean(key) && decisions.some(decision => decisionKeyOf(decision) === key);
+  return <tr {...props} className={[props.className, isSent && 'decision-sent'].filter(Boolean).join(' ') || undefined} />;
+}
+
+// A to-do bullet in "Needs you" opens a decision box under it only when asked, because most of them need none
+function ListItem({ node, children, ...props }) {
+  const { decisions } = useContext(ReviewDecisionContext);
+  const [isOpen, setIsOpen] = useState(false);
+  const { 'data-decision': decision, ...itemProps } = props;
+  if (!decision) return <li {...itemProps}>{children}</li>;
+  const info = JSON.parse(decision);
+  const isSent = decisions.some(sent => decisionKeyOf(sent) === info.key);
+  return (
+    <li {...itemProps}>
+      {children}
+      {' '}
+      <button type="button" className="decision-link-button decision-open" onClick={() => setIsOpen(!isOpen)}>
+        {isOpen ? 'Hide the prompt' : isSent ? 'Prompt sent ✓' : 'Write a prompt'}
+      </button>
+      {isOpen && <ReviewDecision info={info} />}
+    </li>
+  );
+}
 
 // Links inside the report (#heading-id) scroll to it; others (e.g. Azure DevOps PR pages) open in a new tab
 const markdownComponents = {
@@ -34,6 +76,13 @@ const markdownComponents = {
     }
     return <a {...props} href={href} target="_blank" rel="noopener noreferrer">{children}</a>;
   },
+  // remarkReview puts an empty "decision-slot" where a decision box belongs
+  div: ({ node, ...props }) => {
+    if (props.className !== 'decision-slot') return <div {...props} />;
+    return <ReviewDecision info={JSON.parse(props['data-decision'])} />;
+  },
+  tr: TableRow,
+  li: ListItem,
 };
 
 // Color of a "##" entry: the accent of its section card (see .section-* in the CSS)
@@ -70,11 +119,17 @@ const ReviewViewer = () => {
   const [filesOpen, setFilesOpen] = useState(readFilesOpen);
   const [toc, setToc] = useState([]);
   const [activeId, setActiveId] = useState(null);
+  const [decisions, setDecisions] = useState([]);
+  // The chat shown on the right: { workspace, session }
+  const [chat, setChat] = useState(null);
   const contentRef = useRef(null);
   const articleRef = useRef(null);
 
   // Without ?file=..., always show the latest review (files are sorted newest first)
   const requestedFile = searchParams.get('file');
+  const requestedPr = searchParams.get('pr');
+  // Jumps to the requested PR once, not again when the report is read again
+  const jumpedTo = useRef('');
   const selectedName = requestedFile || (files[0] && files[0].name) || null;
   const selectedMtime = files.find(f => f.name === selectedName)?.mtime;
 
@@ -95,6 +150,23 @@ const ReviewViewer = () => {
     const timer = setInterval(loadFiles, POLL_INTERVAL_MS);
     return () => clearInterval(timer);
   }, [loadFiles]);
+
+  // Decisions sent from any report, so a box shows what was already sent for its thread or question
+  useEffect(() => {
+    (async () => {
+      try {
+        const response = await fetch(`${BACKEND_URL}/api/reviews/decisions`, { cache: 'no-store' });
+        if (response.ok) setDecisions((await response.json()).decisions || []);
+      } catch (e) {}
+    })();
+  }, [selectedName]);
+
+  const decisionContext = useMemo(() => ({
+    reportName: selectedName || '',
+    decisions,
+    onSent: decision => setDecisions(list => [...list, decision]),
+    openChat: (workspace, session) => setChat({ workspace, session }),
+  }), [selectedName, decisions]);
 
   // Reload the content when another file is selected or the selected file changed on disk
   useEffect(() => {
@@ -130,6 +202,16 @@ const ReviewViewer = () => {
     }));
   }, [review]);
 
+  useEffect(() => {
+    if (!requestedPr || !review || !articleRef.current) return;
+    const key = `${review.name} ${requestedPr}`;
+    if (jumpedTo.current === key) return;
+    const part = findPullRequestPart(articleRef.current, requestedPr);
+    if (!part) return;
+    jumpedTo.current = key;
+    scrollToElement(part);
+  }, [review, requestedPr]);
+
   // Highlight the section that is currently at the top of the content
   const updateActiveHeading = useCallback(() => {
     const container = contentRef.current;
@@ -150,7 +232,7 @@ const ReviewViewer = () => {
 
   // Rows in "Needs you" jump to their details; links inside the row keep working as links
   const onArticleClick = (e) => {
-    if (e.target.closest('a, input')) return;
+    if (e.target.closest('a, input, button, textarea, select, .decision-box')) return;
     const row = e.target.closest('[data-jump]');
     if (row) scrollToHeading(row.dataset.jump);
   };
@@ -239,13 +321,17 @@ const ReviewViewer = () => {
         </div>
         {error && <div className="review-error">{error}</div>}
         {review && review.name === selectedName && (
-          <article className="markdown-body" ref={articleRef} onClick={onArticleClick}>
-            <ReactMarkdown remarkPlugins={[remarkGfm, remarkReview]} components={markdownComponents}>
-              {review.content}
-            </ReactMarkdown>
-          </article>
+          <ReviewDecisionContext.Provider value={decisionContext}>
+            <article className="markdown-body" ref={articleRef} onClick={onArticleClick}>
+              <ReactMarkdown remarkPlugins={[remarkGfm, remarkReview]} components={markdownComponents}>
+                {review.content}
+              </ReactMarkdown>
+            </article>
+          </ReviewDecisionContext.Provider>
         )}
       </section>
+
+      {chat && <ReviewChatPanel chat={chat} onClose={() => setChat(null)} />}
     </div>
   );
 };

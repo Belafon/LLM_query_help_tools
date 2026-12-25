@@ -5,9 +5,11 @@ const { readJson, changeJson } = require('../work/jsonFiles');
 const { sharesNumber, subtasksOf } = require('../work/taskKeys');
 
 const KEEP_MENTIONS_MS = 30 * 24 * 60 * 60 * 1000;
+const KEEP_CHECKS = 20;
 
 const linksFile = workspace => path.join(workspace.folder, 'session-links.json');
 const mentionsFile = workspace => path.join(workspace.folder, 'session-mentions.json');
+const checksFile = workspace => path.join(workspace.folder, 'check-sessions.json');
 
 const isLinkedByHand = (task, sessionId) =>
   [task.settings, ...subtasksOf(task.settings)].some(({ sessions = [] }) => sessions.includes(sessionId));
@@ -51,4 +53,25 @@ function saveMention(workspace, sessionId, mention) {
   });
 }
 
-module.exports = { linkSession, unlinkSession, findLinkedTasks, isLinkedByHand, isRefused, readMention, saveMention };
+// ---------- sessions that check all tasks ----------
+
+// Such a session reports the status of many tasks, but works on none of them. So its reports link it to no task.
+// Each is { id, cwd, title, startedAt }, the oldest first.
+function readCheckSessions(workspace) {
+  const { sessions } = readJson(checksFile(workspace)) || {};
+  return Array.isArray(sessions) ? sessions : [];
+}
+
+function saveCheckSession(workspace, session) {
+  changeJson(checksFile(workspace), content => {
+    // The same start can be answered twice
+    const others = (Array.isArray(content.sessions) ? content.sessions : []).filter(({ id }) => id !== session.id);
+    content.sessions = [...others, session].slice(-KEEP_CHECKS);
+  });
+}
+
+const isCheckSession = (workspace, sessionId) => readCheckSessions(workspace).some(({ id }) => id === sessionId);
+
+module.exports = {
+  linkSession, unlinkSession, findLinkedTasks, isLinkedByHand, isRefused, readMention, saveMention, readCheckSessions, saveCheckSession, isCheckSession
+};

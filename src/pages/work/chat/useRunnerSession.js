@@ -35,6 +35,7 @@ export default function useRunnerSession({ sessionId, cwd }) {
       if (runner.current.send({ type: 'stop' })) dispatch([{ type: 'stopSent' }]);
     },
     setMode: mode => runner.current.send({ type: 'mode', mode }),
+    setEffort: effort => runner.current.send({ type: 'effort', effort }),
     endProcess: () => runner.current.send({ type: 'close' }),
     reload: () => runner.current.reload(),
     hideProblem: () => dispatch([{ type: 'problemHidden' }]),

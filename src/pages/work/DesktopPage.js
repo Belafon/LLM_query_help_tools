@@ -4,8 +4,11 @@ import ChangeStateDialog from './ChangeStateDialog';
 import ChatColumn from './ChatColumn';
 import ChatWindow from './ChatWindow';
 import { ProblemNote, RefreshButton } from './LoadStatus';
+import { NewMark, NewsContext, useMarkSeen, useSeenNews } from './news';
+import { ChatMarks, findMarkedSession, SessionNewsProvider, useSessionNews } from './sessionNews';
 import TaskDetail from './TaskDetail';
 import { NamedTitle, NowLine, TurnLabel } from './TaskRow';
+import { sessionIdsOf } from './taskSessions';
 import useCurrentTime from './useCurrentTime';
 import useOpenChat from './useOpenChat';
 import useSelectionChannel from './useSelectionChannel';
@@ -74,31 +77,35 @@ const SuggestedNext = ({ desktop: { number, suggestedNext }, canSetActive }) => 
   );
 };
 
-const TaskPicker = ({ desktop, selectedTask, canSetActive, chat }) => (
-  <aside className="desk-side" data-part="taskList">
-    <nav aria-labelledby="desk-active-heading">
-      <h2 id="desk-active-heading">Active on desktop {desktop.number}</h2>
-      <ul className="desk-list">
-        {desktop.tasks.map(task => (
-          <li key={task.key}>
-            <Link
-              className="desk-pick"
-              data-item={task.key}
-              to={addressWithin(task.key, chat.sessionFor(task))}
-              aria-current={task === selectedTask ? 'true' : undefined}
-            >
-              <span className="work-muted">{describeKey(task.key)}</span>
-              <span className="desk-pick-title"><NamedTitle repo={task.onlyRepo} title={task.title} /></span>
-              <NowLine task={task} />
-              <TurnLabel turn={findTurn(task)} />
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </nav>
-    {desktop.suggestedNext && <SuggestedNext desktop={desktop} canSetActive={canSetActive} />}
-  </aside>
-);
+const TaskPicker = ({ desktop, selectedTask, canSetActive, chat }) => {
+  const { markOf } = useSessionNews();
+  return (
+    <aside className="desk-side" data-part="taskList">
+      <nav aria-labelledby="desk-active-heading">
+        <h2 id="desk-active-heading">Active on desktop {desktop.number}</h2>
+        <ul className="desk-list">
+          {desktop.tasks.map(task => (
+            <li key={task.key}>
+              <Link
+                className="desk-pick"
+                data-item={task.key}
+                // A marked chat opens with its task, so one click shows what is new
+                to={addressWithin(task.key, findMarkedSession(sessionIdsOf(task), markOf) || chat.sessionFor(task))}
+                aria-current={task === selectedTask ? 'true' : undefined}
+              >
+                <span className="work-muted">{describeKey(task.key)}</span>
+                <span className="desk-pick-title"><NamedTitle repo={task.onlyRepo} title={task.title} /> <NewMark item={task} /> <ChatMarks sessionIds={sessionIdsOf(task)} /></span>
+                <NowLine task={task} />
+                <TurnLabel turn={findTurn(task)} />
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </nav>
+      {desktop.suggestedNext && <SuggestedNext desktop={desktop} canSetActive={canSetActive} />}
+    </aside>
+  );
+};
 
 const EmptyDesktop = ({ desktop, canSetActive }) => (
   <div className="desk-empty" data-part="task">
@@ -144,6 +151,7 @@ const DesktopContent = ({ workspace, number, side, isOtherOpen, desktops: loaded
   const isElsewhere = Boolean(requestedKey && !requestedTask);
   const isInOtherWindow = side === 'main' && isOtherOpen;
   const chat = { ...useOpenChat(selectedTask, isElsewhere), isInOtherWindow };
+  useMarkSeen(selectedTask);
   const shownView = isInOtherWindow ? null : chat.view;
   const hasOffer = shownView?.kind === 'offer';
 
@@ -180,7 +188,7 @@ const DesktopContent = ({ workspace, number, side, isOtherOpen, desktops: loaded
           />
         )}
         {selectedTask
-          ? <TaskDetail task={selectedTask} now={now} chat={chat} />
+          ? <TaskDetail task={selectedTask} now={now} chat={chat} onStarted={addStarted} />
           : <EmptyDesktop desktop={desktop} canSetActive={canSetActive} />}
       </div>
       {shownView && <ChatColumn task={selectedTask} chat={chat} onStarted={addStarted} />}
@@ -193,6 +201,7 @@ const WorkspaceDesktop = ({ workspace, number, side }) => {
   // The title tells the windows script that a task can be sent, so the channel must listen already
   useWindowTitle(describeWindow(number, side));
   const { data, failure, isRefreshing, refresh, reload } = useWorkData(workspace, 'desktops');
+  const news = useSeenNews(workspace, 'tasks', data?.desktops.flatMap(desktop => desktop.tasks));
   const now = useCurrentTime();
   const age = data && describeAge(data.fetchedAt, now);
   const activeCounts = data && Object.fromEntries(data.desktops.map(desktop => [desktop.number, desktop.tasks.length]));
@@ -212,14 +221,18 @@ const WorkspaceDesktop = ({ workspace, number, side }) => {
         <p className="desk-message" role="status">Reading your tasks from DevOps and your Claude sessions…</p>
       )}
       {data && (
-        <DesktopContent
-          workspace={workspace}
-          number={number}
-          side={side}
-          isOtherOpen={isOtherOpen}
-          desktops={data.desktops}
-          now={now}
-        />
+        <NewsContext.Provider value={news}>
+          <SessionNewsProvider workspace={workspace}>
+            <DesktopContent
+              workspace={workspace}
+              number={number}
+              side={side}
+              isOtherOpen={isOtherOpen}
+              desktops={data.desktops}
+              now={now}
+            />
+          </SessionNewsProvider>
+        </NewsContext.Provider>
       )}
     </WorkActions>
   );

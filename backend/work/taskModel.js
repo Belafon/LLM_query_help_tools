@@ -1,5 +1,8 @@
 // Pure functions: they turn raw DevOps answers, priorities and folder names into the page's answer.
 const { GROUP_NAMES, groupOfState, joinItems, keyOf } = require('./taskKeys');
+const {
+  firstName, textComments, humanThreads, isResolved, resolutionOf, fileOf, firstLineOf, threadUrl, toCommentViews, byOpenThenNewest
+} = require('./prThreads');
 
 const EFFORT_ORDER = ['XS', 'XS-S', 'S', 'S-M', 'M', 'L', 'L-XL', 'XL'];
 const APPROVED_VOTE = 5;
@@ -17,6 +20,13 @@ function containsNumber(text, number) {
 
 function findTaskNumbers(text) {
   return [...new Set((text.match(/(?<!\d|\d\.)\d{4}(?!\d|\.\d)/g) || []).map(Number))];
+}
+
+// "PR 2961", "PR #2961", ".../pullrequest/2961" and "!2961"
+const PULL_REQUEST_NUMBER = /\bPR\s*#?(\d{3,6})\b|pullrequest\/(\d{3,6})\b|(?:^|\s)!(\d{3,6})\b/gi;
+
+function findPullRequestNumbers(text) {
+  return [...new Set([...String(text || '').matchAll(PULL_REQUEST_NUMBER)].map(match => Number(match[1] || match[2] || match[3])))];
 }
 
 // ---------- work items ----------
@@ -76,12 +86,26 @@ function reposOfBranches(number, branches, repos) {
 
 // ---------- whose turn it is ----------
 
-function countCommentsToAnswer(threads, userId) {
-  return threads.filter(thread => {
-    if (thread.isDeleted || !['active', 'pending'].includes(thread.status)) return false;
-    const written = thread.comments.filter(comment => comment.commentType !== 'system' && !comment.isDeleted);
-    return written.length > 0 && written[written.length - 1].author.id !== userId;
-  }).length;
+// An open thread where somebody else wrote last waits for the user's answer
+function waitsForAnswer(thread, userId) {
+  if (thread.isDeleted || !['active', 'pending'].includes(thread.status)) return false;
+  const written = writtenComments(thread);
+  return written.length > 0 && written[written.length - 1].author.id !== userId;
+}
+
+const countCommentsToAnswer = (threads, userId) => threads.filter(thread => waitsForAnswer(thread, userId)).length;
+
+const writtenComments = thread => thread.comments.filter(comment => comment.commentType !== 'system' && !comment.isDeleted);
+
+// The newest comment that somebody else wrote in the task's PRs. The page marks the task as new until it is opened.
+function findNews(pullRequests, userId) {
+  const comments = pullRequests.flatMap(pullRequest => (pullRequest.threads || []).filter(thread => !thread.isDeleted))
+    .flatMap(writtenComments)
+    .filter(comment => comment.author.id !== userId)
+    .map(comment => ({ at: comment.lastUpdatedDate || comment.publishedDate, by: comment.author.displayName.trim().split(/\s+/)[0] }))
+    .filter(({ at }) => at)
+    .sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return comments[0] || null;
 }
 
 function firstNamesOfMissingReviewers(reviewers, userId) {
@@ -110,7 +134,8 @@ function describeNeed(need, pullRequestCount = 1) {
     case 'conflicts': return `Needs you: solve the merge conflicts${several ? ` in ${pullRequestCount} PRs` : ''}`;
     case 'answer': return `Needs you: answer ${need.comments} comment${need.comments === 1 ? '' : 's'}${several ? ` in ${pullRequestCount} PRs` : ''}`;
     case 'review': return `Waits for ${need.names.join(', ')}`;
-    case 'merge': return several ? `Needs you: merge ${pullRequestCount} PRs` : 'Needs you: merge the PR';
+    // In this team the author completes the PR, so an approved PR without auto-complete waits for the user
+    case 'merge': return several ? `Needs you: complete ${pullRequestCount} approved PRs` : 'Needs you: complete the PR, it is approved';
     default: return '';
   }
 }
@@ -134,17 +159,45 @@ function taskTurn(pullRequests, userId) {
 
 // ---------- pull requests ----------
 
-function toPullRequestView(pullRequest, { devopsUrl, repos, userId }) {
+// One comment thread of the user's own PR, for the list under the PR
+function toThreadView(thread, pullRequestUrl, userId) {
+  const comments = textComments(thread);
+  const [first] = comments;
+  const last = comments[comments.length - 1];
+  return {
+    id: thread.id,
+    url: threadUrl(pullRequestUrl, thread.id),
+    isResolved: isResolved(thread),
+    resolution: resolutionOf(thread),
+    file: fileOf(thread),
+    startedBy: firstName(first.author.displayName),
+    isMine: first.author.id === userId,
+    replies: comments.length - 1,
+    lastBy: firstName(last.author.displayName),
+    isLastMine: last.author.id === userId,
+    lastAt: last.lastUpdatedDate || last.publishedDate || null,
+    isToAnswer: waitsForAnswer(thread, userId),
+    firstLine: firstLineOf(first),
+    comments: toCommentViews(comments)
+  };
+}
+
+function toPullRequestView(pullRequest, { devopsUrl, repos, userId, reportParts = {} }) {
   const { repository } = pullRequest;
+  const url = `${devopsUrl}/${encodeURIComponent(repository.project.name)}/_git/${encodeURIComponent(repository.name)}/pullrequest/${pullRequest.pullRequestId}`;
   return {
     id: pullRequest.pullRequestId,
-    url: `${devopsUrl}/${encodeURIComponent(repository.project.name)}/_git/${encodeURIComponent(repository.name)}/pullrequest/${pullRequest.pullRequestId}`,
+    url,
     repo: repoNameById(repository.id, repos) || repository.name,
     title: pullRequest.title,
     branch: pullRequest.sourceRefName.replace('refs/heads/', ''),
     isDraft: Boolean(pullRequest.isDraft),
     autoComplete: Boolean(pullRequest.autoCompleteSetBy),
-    turn: pullRequestTurn(pullRequest, userId)
+    turn: pullRequestTurn(pullRequest, userId),
+    commentsToAnswer: countCommentsToAnswer(pullRequest.threads || [], userId),
+    threads: humanThreads(pullRequest).map(thread => toThreadView(thread, url, userId)).sort(byOpenThenNewest),
+    // Its part of the newest review report
+    report: reportParts[pullRequest.pullRequestId] || null
   };
 }
 
@@ -239,6 +292,7 @@ function toTask(items, pullRequests, context) {
   const isJoined = items.length > 1;
   const parent = items.map(item => parentById.get(parentId(item))).find(Boolean);
   const taskRepos = reposOfTask(items, rankings, pullRequests, context);
+  const news = findNews(pullRequests, userId);
 
   return {
     key,
@@ -255,7 +309,9 @@ function toTask(items, pullRequests, context) {
     onlyRepo: onlyOne(taskRepos),
     parent: parent ? { id: parent.id, title: parent.fields['System.Title'], url: workItemUrl(devopsUrl, parent) } : null,
     turn: hasBranchesButNoPullRequest(items, pullRequests, context) ? NO_PULL_REQUEST_YET : taskTurn(pullRequests, userId),
-    pullRequests: pullRequests.map(pullRequest => toPullRequestView(pullRequest, context))
+    pullRequests: pullRequests.map(pullRequest => toPullRequestView(pullRequest, context)),
+    newsAt: news ? news.at : null,
+    newsBy: news ? news.by : null
   };
 }
 
@@ -313,7 +369,8 @@ function idsToLookUp(openItems, diskEntries) {
 
 // ---------- the whole answer ----------
 
-function buildTaskOverview({ config, userId, openItems, otherItems, pullRequests, branches, priorities, diskEntries }) {
+// `reportParts` are the parts of the review reports by PR id, see readReportParts
+function buildTaskOverview({ config, userId, openItems, otherItems, pullRequests, branches, priorities, diskEntries, reportParts = {} }) {
   const { finishedStates } = config.devops;
   const { repos, stateGroups } = config;
   const devopsUrl = config.devops.url;
@@ -325,7 +382,7 @@ function buildTaskOverview({ config, userId, openItems, otherItems, pullRequests
   const taskItems = openItems.filter(item => !hasOpenChild(item));
   const parentById = new Map([...openItems, ...otherItems].map(item => [item.id, item]));
   const taskIdsByPullRequest = new Map(pullRequests.map(pullRequest => [pullRequest, taskIdsOfPullRequest(pullRequest, taskItems)]));
-  const context = { devopsUrl, userId, repos, stateGroups, branches, priorities, parentById };
+  const context = { devopsUrl, userId, repos, stateGroups, branches, priorities, parentById, reportParts };
 
   const groups = Object.fromEntries(GROUP_NAMES.map(name => [name, []]));
   for (const items of joinItems(taskItems, priorities && priorities.doneTogether, item => groupOfState(item.fields['System.State'], stateGroups))) {
@@ -350,6 +407,6 @@ function buildTaskOverview({ config, userId, openItems, otherItems, pullRequests
 }
 
 module.exports = {
-  EFFORT_ORDER, buildTaskOverview, idsToLookUp, containsNumber, findTaskNumbers, pullRequestTurn, taskTurn,
-  linkedPullRequests, repoNameById, repoNameByRemoteUrl
+  EFFORT_ORDER, buildTaskOverview, idsToLookUp, containsNumber, findTaskNumbers, findPullRequestNumbers, pullRequestTurn, taskTurn,
+  linkedPullRequests, repoNameById, repoNameByRemoteUrl, waitsForAnswer
 };

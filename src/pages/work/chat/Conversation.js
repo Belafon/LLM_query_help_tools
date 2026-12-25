@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { scrollSmoothly } from '../shortcuts/smoothScroll';
+import { isTextField } from '../shortcuts/textField';
 import Message from './Message';
 import useStickToEnd from './useStickToEnd';
+
+const ARROW_STEPS = { ArrowDown: 1, ArrowUp: -1 };
+const ARROW_STEP_PX = 60;
 
 const OlderMessages = ({ hasOlder, loadOlder }) => {
   const [isLoading, setIsLoading] = useState(false);
@@ -56,17 +61,39 @@ function findWaitingIds(messages, queued) {
   return new Set(queued ? messages.filter(isPrompt).slice(-queued).map(message => message.id) : []);
 }
 
+/**
+ * The first message of Claude's newest answer: the one right after the last prompt. Null while Claude has not
+ * answered the last prompt yet. Without a prompt among the loaded messages, the answer started before them.
+ */
+function findNewestAnswerId(messages) {
+  const lastPrompt = messages.findLastIndex(isPrompt);
+  return messages[lastPrompt + 1]?.id ?? null;
+}
+
 /** "sendCount" changes when the user sends something, and then the end of the conversation comes into view. */
 const Conversation = ({ chat, loadOlder, sendCount, onPutBack, onForget }) => {
   const { messages, prompts, hasOlder, session, requests } = chat;
+  const newestAnswerId = findNewestAnswerId(messages);
   const { logRef, contentRef, onScroll, hasNewBelow, scrollToEnd } = useStickToEnd({
     newest: messages.at(-1),
     oldestId: messages[0]?.id,
+    startId: newestAnswerId,
   });
   const waitingIds = findWaitingIds(messages, session?.queued);
   const findWaitingTool = ({ parts }) => parts.find(part => requests.some(request => part?.toolUseId && request.toolUseId === part.toolUseId));
 
-  useEffect(() => scrollToEnd(), [sendCount, scrollToEnd]);
+  useEffect(() => {
+    if (sendCount) scrollToEnd();
+  }, [sendCount, scrollToEnd]);
+
+  // Smoother than the browser's own steps, and the same in every browser
+  const onKeyDown = event => {
+    const step = ARROW_STEPS[event.key];
+    if (!step || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented) return;
+    if (isTextField(event.target) || event.target.closest('select, [data-menu]')) return;
+    event.preventDefault();
+    scrollSmoothly(logRef.current, step * ARROW_STEP_PX);
+  };
 
   return (
     <div className="chat-log-frame">
@@ -74,6 +101,7 @@ const Conversation = ({ chat, loadOlder, sendCount, onPutBack, onForget }) => {
         className="chat-log"
         ref={logRef}
         onScroll={onScroll}
+        onKeyDown={onKeyDown}
         role="region"
         aria-label="Conversation with Claude"
         tabIndex={0}
@@ -83,7 +111,12 @@ const Conversation = ({ chat, loadOlder, sendCount, onPutBack, onForget }) => {
         <div className="chat-log-content" ref={contentRef}>
           <OlderMessages hasOlder={hasOlder} loadOlder={loadOlder} />
           {messages.map(message => (
-            <div key={message.id} className="chat-item" data-message-id={message.id}>
+            <div
+              key={message.id}
+              className="chat-item"
+              data-message-id={message.id}
+              data-part-start={message.id === newestAnswerId ? '' : undefined}
+            >
               <Message
                 message={message}
                 note={waitingIds.has(message.id) ? 'Waits. Claude reads it after its current step' : undefined}

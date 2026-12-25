@@ -108,10 +108,11 @@ const Launcher = () => {
 
   // Handle navigation
   const handleKeyDown = (e) => {
-    if (e.key === 'ArrowDown') {
+    const key = e.key.toLowerCase();
+    if (e.key === 'ArrowDown' || (e.ctrlKey && key === 'j')) {
       e.preventDefault();
       setSelectedIndex(prev => Math.min(prev + 1, filteredScripts.length - 1));
-    } else if (e.key === 'ArrowUp') {
+    } else if (e.key === 'ArrowUp' || (e.ctrlKey && key === 'k')) {
       e.preventDefault();
       setSelectedIndex(prev => Math.max(prev - 1, 0));
     } else if (e.key === 'Enter') {
@@ -130,7 +131,8 @@ const Launcher = () => {
           script: script.content,
           scriptName: script.name,
           restoreFocus: true,
-          runInBackground: script.runInBackground || false
+          runInBackground: script.runInBackground || false,
+          scriptType: script.scriptType || 'powershell'
         }));
       }
       setIsVisible(false);

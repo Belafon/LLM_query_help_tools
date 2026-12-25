@@ -1,4 +1,6 @@
 // Who uses a folder now: open Claude sessions and running programs.
+const fs = require('fs');
+const path = require('path');
 const { execFile } = require('child_process');
 const { normalizePath, isInside } = require('./folderPaths');
 
@@ -8,19 +10,19 @@ const LIST_PROGRAMS = `[Console]::OutputEncoding = [Text.Encoding]::UTF8
 ConvertTo-Json -Compress @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine)`;
 
 // Nothing may be deleted when the answer is missing, so every failure is an error here
-function readJsonFrom(command, args) {
+function readOutputOf(command, args) {
   return new Promise((resolve, reject) => {
     execFile(command, args, { timeout: TIMEOUT_MS, windowsHide: true, maxBuffer: MAX_OUTPUT_BYTES }, (error, output) => {
-      try {
-        if (error) throw error;
-        const answer = JSON.parse(output);
-        if (!Array.isArray(answer)) throw new Error('Not a list');
-        resolve(answer);
-      } catch (problem) {
-        reject(problem);
-      }
+      if (error) reject(error);
+      else resolve(output);
     });
   });
+}
+
+async function readJsonFrom(command, args) {
+  const answer = JSON.parse(await readOutputOf(command, args));
+  if (!Array.isArray(answer)) throw new Error('Not a list');
+  return answer;
 }
 
 // Old background sessions stay in the list without a process. Nobody has them open, but they could be continued.
@@ -41,13 +43,40 @@ function isOwnGit(program, programById) {
   return false;
 }
 
-async function listPrograms() {
+async function listWindowsPrograms() {
   const encodedCommand = Buffer.from(LIST_PROGRAMS, 'utf16le').toString('base64');
   const answer = await readJsonFrom('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedCommand]);
-  const programs = answer.map(({ ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine }) => ({
+  return answer.map(({ ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine }) => ({
     id: ProcessId, parentId: ParentProcessId, name: Name || '', text: `${ExecutablePath || ''} ${CommandLine || ''}`
   }));
-  // Windows always has some, so an empty list means that it could not be read
+}
+
+// The lines of "ps -A -o pid= -o ppid= -o args=": two numbers, then the whole command line. Its first word names the program.
+function readPsLines(output) {
+  return output.split('\n').map(line => line.match(/^\s*(\d+)\s+(\d+)\s+(.*?)\s*$/)).filter(Boolean)
+    .map(([, id, parentId, commandLine]) => ({
+      id: Number(id), parentId: Number(parentId), name: path.posix.basename(commandLine.split(/\s/)[0]), text: commandLine
+    }));
+}
+
+// The folder that a program works in. Only Linux shows it in /proc, and only for the programs of the same user.
+function readWorkFolder(id) {
+  try {
+    return fs.readlinkSync(`/proc/${id}/cwd`);
+  } catch {
+    return '';
+  }
+}
+
+// Linux and macOS. A program that only works in the folder, such as a shell, does not name it in its command line.
+async function listOtherPrograms() {
+  const programs = readPsLines(await readOutputOf('ps', ['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'args=']));
+  return programs.map(program => ({ ...program, text: `${program.text} ${readWorkFolder(program.id)}` }));
+}
+
+async function listPrograms() {
+  const programs = process.platform === 'win32' ? await listWindowsPrograms() : await listOtherPrograms();
+  // A system always has some, so an empty list means that it could not be read
   if (!programs.length) throw new Error('No programs found');
   const programById = new Map(programs.map(program => [program.id, program]));
   return programs.filter(program => program.id !== process.pid && !isOwnGit(program, programById));
@@ -81,4 +110,4 @@ function describeUsage(folder, { sessions, programs, openSessions }) {
   };
 }
 
-module.exports = { listSessions, listPrograms, describeUsage, mentionsFolder };
+module.exports = { listSessions, listPrograms, readPsLines, describeUsage, mentionsFolder };

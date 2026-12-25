@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { SESSION, createCockpit, report, start } = require('./testWorkspace');
+const { SESSION, createCockpit, report, run, start } = require('./testWorkspace');
 const { appendStatus, readHistory } = require('./statusHistory');
 
 const TEXTS = ['--now', 'The lamp code is written', '--last', 'Tests passed', '--next', 'Open a pull request'];
@@ -16,12 +16,22 @@ test('a status is saved for the linked task and shown for checking', t => {
   assert.equal(result.status, 0, result.stderr);
   const [{ at, ...status }] = cockpit.statuses('9001');
   assert.ok(Date.now() - Date.parse(at) < 60000);
+  // The user answers what the session needs in that session
   assert.deepEqual(status, {
     sessionId: SESSION, subtask: null, source: 'claude', now: 'The lamp code is written', last: 'Tests passed',
-    next: 'Open a pull request', needsYou: 'choose a colour', step: '6 of 10'
+    next: 'Open a pull request', needsYou: 'choose a colour', step: '6 of 10', askedIn: SESSION
   });
   assert.match(result.stdout, /Needs you: choose a colour/);
   assert.match(result.stdout, /--replace within 2 minutes/);
+});
+
+test('a command of a Claude session may leave out --session', t => {
+  const cockpit = createCockpit(t);
+  const withoutSession = env => run('taskStatus.js', cockpit, { args: ['--task', '9001', ...TEXTS], env });
+  assert.match(withoutSession({}).stderr, /"session" is missing/);
+  assert.equal(withoutSession({ CLAUDE_CODE_SESSION_ID: SESSION }).status, 0);
+  assert.deepEqual(cockpit.statuses('9001').map(status => status.sessionId), [SESSION]);
+  assert.deepEqual(cockpit.links(), { [SESSION]: ['9001'] });
 });
 
 test('--task links the session, and one number finds a joined task', t => {
@@ -30,6 +40,64 @@ test('--task links the session, and one number finds a joined task', t => {
   assert.deepEqual(cockpit.links(), { [SESSION]: ['9004+9003'] });
   assert.equal(cockpit.statuses('9004+9003').length, 1);
   assert.equal(report(cockpit, TEXTS).status, 0, 'the link is used from now on');
+});
+
+test('a session that checks all tasks reports their statuses, but is linked to none of them', t => {
+  const cockpit = createCockpit(t);
+  cockpit.write('check-sessions.json', { sessions: [{ id: SESSION, cwd: 'C:/Demo/App', title: 'Check all tasks', startedAt: '2026-01-01T10:00:00.000Z' }] });
+  assert.equal(report(cockpit, [...TEXTS, '--task', '9001']).status, 0);
+  assert.equal(report(cockpit, [...TEXTS, '--task', '#9003']).status, 0);
+  assert.deepEqual([cockpit.statuses('9001').length, cockpit.statuses('9004+9003').length], [1, 1]);
+  assert.deepEqual(cockpit.links(), {});
+});
+
+const ASKING = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+
+test('a check writes the statuses of many tasks with one list, and names the session that asks', t => {
+  const cockpit = createCockpit(t, { 9001: { split: { subtasks: [{ id: '1', title: 'Switch' }] } } });
+  cockpit.write('check-sessions.json', { sessions: [{ id: SESSION, cwd: 'C:/Demo/App', title: 'Check all tasks', startedAt: '2026-01-01T10:00:00.000Z' }] });
+  const list = [
+    { task: '9001', now: 'Waits for "Anna"', next: 'Anna reviews PR 7', needsYou: 'Answer the 2 questions of the session', askedIn: ASKING },
+    { task: '9001', subtask: '1', now: 'Done: PR 7 was merged', next: 'Nothing' },
+    { task: '#9003', now: 'Done: PR 8 was merged', next: 'Close the task in DevOps', needsYou: 'Close the task in DevOps' }
+  ];
+  const result = report(cockpit, ['--stdin'], JSON.stringify(list));
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Saved 3 statuses: 9001; 9001, subtask 1; 9004\+9003\./);
+  const [whole, subtask] = cockpit.statuses('9001');
+  assert.deepEqual([whole.now, whole.askedIn, subtask.subtask, subtask.askedIn], ['Waits for "Anna"', ASKING, '1', undefined]);
+  // A check only reports what others need, so its own session is not the one to answer in
+  assert.equal(cockpit.statuses('9004+9003')[0].askedIn, undefined);
+  assert.deepEqual(cockpit.links(), {});
+});
+
+test('a list with one wrong status saves nothing and names every problem', t => {
+  const cockpit = createCockpit(t);
+  const list = [
+    { task: '9001', now: 'Fine', next: 'Fine' },
+    { now: 'No task', next: 'x' },
+    { task: '9999', now: 'Unknown task', next: 'x' },
+    { task: '9002', now: 'Bad session', next: 'x', needsYou: 'Answer', askedIn: 'not-a-session' }
+  ];
+  const result = report(cockpit, ['--stdin'], JSON.stringify(list));
+
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /^Nothing was saved\./);
+  assert.match(result.stderr, /Status 2: "task" is missing/);
+  assert.match(result.stderr, /Status 3 \(task 9999\): Unknown task 9999/);
+  assert.match(result.stderr, /Status 4 \(task 9002\): "askedIn" must be the id of a Claude session/);
+  assert.equal(fs.existsSync(path.join(cockpit.folder, 'status')), false);
+  assert.match(report(cockpit, ['--stdin'], '[]').stderr, /The list on stdin is empty/);
+  assert.match(report(cockpit, ['--stdin'], '[{"task":"9001","nov":"x"}]').stderr, /Unknown fields on stdin in status 1: nov/);
+});
+
+test('--asked-in names another session that waits for the answer', t => {
+  const cockpit = createCockpit(t);
+  assert.equal(report(cockpit, [...TEXTS, '--task', '9001', '--needs-you', 'Answer it', '--asked-in', ASKING]).status, 0);
+  assert.equal(cockpit.statuses('9001')[0].askedIn, ASKING);
+  assert.equal(report(cockpit, [...TEXTS, '--task', '9002']).status, 0);
+  assert.equal(cockpit.statuses('9002')[0].askedIn, undefined, 'nothing waits for the user');
 });
 
 test('with several linked tasks nothing is written and they are listed', t => {

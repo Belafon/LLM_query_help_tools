@@ -18,7 +18,8 @@ function createEnvironment(secretNames) {
   return { ...Object.fromEntries(names.map(name => [name, process.env[name]])), TASK_STATUS_OFF: '1' };
 }
 
-async function askClaude(query, question, secretNames) {
+// One question without tools, answered as JSON of `schema`. Also used by the Reviews page.
+async function askClaude(query, question, secretNames, { model = MODEL, effort, systemPrompt = SYSTEM_PROMPT, schema = ANSWER_SCHEMA } = {}) {
   const abortController = new AbortController();
   const timeout = setTimeout(() => abortController.abort(), ANSWER_TIMEOUT_MS);
   try {
@@ -26,7 +27,7 @@ async function askClaude(query, question, secretNames) {
     const messages = query({
       prompt: question,
       options: {
-        model: MODEL, systemPrompt: SYSTEM_PROMPT, outputFormat: { type: 'json_schema', schema: ANSWER_SCHEMA },
+        model, ...(effort && { effort }), systemPrompt, outputFormat: { type: 'json_schema', schema },
         tools: [], settingSources: [], skills: [], mcpServers: {}, strictMcpConfig: true, permissionMode: 'default', persistSession: false,
         cwd: os.tmpdir(), env: createEnvironment(secretNames), abortController
       }
@@ -95,4 +96,4 @@ function createRanker({ cockpitDir, getSources, getGroups, loadQuery = loadSdkQu
   return { start, stateOf };
 }
 
-module.exports = { createRanker };
+module.exports = { createRanker, askClaude, loadSdkQuery };

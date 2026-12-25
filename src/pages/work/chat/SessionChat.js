@@ -2,17 +2,20 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StatusLabel } from '../TaskRow';
 import useCurrentTime from '../useCurrentTime';
 import { describeCache } from '../workTexts';
+import BackgroundTasks from './BackgroundTasks';
 import { coldTokensOf, describeState, isBusy } from './chatTexts';
 import ContinueInTerminal from './ContinueInTerminal';
 import Conversation from './Conversation';
-import ModePicker from './ModePicker';
+import ModePicker, { EffortPicker } from './ModePicker';
 import PromptBox from './PromptBox';
 import RequestCard from './RequestCard';
 import useDraft from './useDraft';
 import useRunnerSession from './useRunnerSession';
+import { useMarkSessionSeen } from '../sessionNews';
 import './SessionChat.css';
 
 const CONTINUE_PROMPT = 'You were interrupted. Continue where you stopped.';
+const EFFORT_CHANGE_NOTE = 'A change counts from Claude’s next step. In a long session, the next prompt may have to send the whole conversation again.';
 
 const ChatHeader = ({ title, details, canMoveToTerminal, onMoveToTerminal, onClose }) => (
   <header className="chat-header">
@@ -37,7 +40,7 @@ const StateLine = ({ session, usage, isStopping, onStop }) => {
   return (
     <div className="chat-state">
       <span role="status">{label && <StatusLabel kind={label.kind}>{label.text}</StatusLabel>}</span>
-      {!label && usage.tokens > 0 && <StatusLabel kind={cache.isWarm ? 'warm' : 'cold'}>{cache.text}</StatusLabel>}
+      {!label && usage.tokens > 0 && <StatusLabel kind={cache.isWarm ? 'warm' : 'cold'} title={cache.detail}>{cache.text}</StatusLabel>}
       {label && (
         <button type="button" className="work-button" aria-disabled={isStopping} onClick={() => !isStopping && onStop()}>
           {isStopping ? 'Stopping Claude…' : 'Stop Claude'}
@@ -121,8 +124,11 @@ function focusAtEnd(textarea) {
   textarea.setSelectionRange(textarea.value.length, textarea.value.length);
 }
 
+/** The text that goes in front of a prompt, for "promptContext" of SessionChat. */
+const withContext = (text, context) => (context ? `${context}\n\n${text}` : text);
+
 /** Everything below the conversation: what Claude asks, what went wrong, and the box for the next prompt. */
-const ChatEnd = ({ chat, connection, actions, draft, usage, onSent, onStartNew }) => {
+const ChatEnd = ({ chat, connection, actions, draft, usage, onSent, onStartNew, promptContext }) => {
   const { session, requests, problem, isStopping } = chat;
   const { isConnected } = connection;
   const [coldPrompt, setColdPrompt] = useState(null);
@@ -142,12 +148,16 @@ const ChatEnd = ({ chat, connection, actions, draft, usage, onSent, onStartNew }
 
   const sendNow = ({ text, pictures, isDraft }) => {
     setColdPrompt(null);
-    if (!actions.sendPrompt({ text, images: pictures })) return;
+    const context = promptContext?.text;
+    if (!actions.sendPrompt({ text: withContext(text, context), images: pictures })) return;
+    if (context) promptContext.onSent();
     if (isDraft) draft.clear();
     onSent();
     promptRef.current?.focus();
   };
   const send = prompt => {
+    // The text for what the user added is still being prepared, and the strip says so
+    if (promptContext && promptContext.text === null) return;
     const coldTokens = isBusy(session) || agreedCache === cacheName ? 0 : coldTokensOf(usage);
     if (coldTokens) setColdPrompt({ ...prompt, coldTokens });
     else sendNow(prompt);
@@ -166,6 +176,7 @@ const ChatEnd = ({ chat, connection, actions, draft, usage, onSent, onStartNew }
           </div>
         )}
       </div>
+      {isConnected && <BackgroundTasks tasks={session.backgroundTasks} />}
       {session.openElsewhere ? (
         <>
           <OpenElsewhere isWorkingHere={isBusy(session)} isConnected={isConnected} onReload={actions.reload} />
@@ -197,6 +208,7 @@ const ChatEnd = ({ chat, connection, actions, draft, usage, onSent, onStartNew }
           {isConnected && !coldPrompt && (
             <StateLine session={session} usage={usage} isStopping={isStopping} onStop={actions.stop} />
           )}
+          {promptContext?.strip}
           <PromptBox
             draft={draft}
             state={session.state}
@@ -206,6 +218,7 @@ const ChatEnd = ({ chat, connection, actions, draft, usage, onSent, onStartNew }
             ref={promptRef}
           >
             <ModePicker mode={session.mode} isDisabled={!isConnected} onChange={actions.setMode} />
+            <EffortPicker effort={session.effort} note={EFFORT_CHANGE_NOTE} isDisabled={!isConnected} onChange={actions.setEffort} />
           </PromptBox>
         </>
       )}
@@ -220,10 +233,11 @@ const findUsage = (chat, { tokens, cache }) => (
     : { tokens, warmUntil: cache?.warmUntil }
 );
 
-const OpenedSession = ({ session, onClose, onStartNew }) => {
+const OpenedSession = ({ session, onClose, onStartNew, promptContext }) => {
   const { id, cwd, title } = session;
   const { chat, connection, actions, loadOlder } = useRunnerSession({ sessionId: id, cwd });
   const draft = useDraft(id);
+  useMarkSessionSeen(id);
   const [sendCount, setSendCount] = useState(0);
   const [isMoving, setIsMoving] = useState(false);
 
@@ -275,6 +289,7 @@ const OpenedSession = ({ session, onClose, onStartNew }) => {
             usage={findUsage(chat, session)}
             onSent={() => setSendCount(count => count + 1)}
             onStartNew={onStartNew}
+            promptContext={promptContext}
           />
         </>
       ) : (
@@ -291,13 +306,17 @@ const OpenedSession = ({ session, onClose, onStartNew }) => {
  * The chat with one Claude session, for the right column of the Desktop page. It fills the height of its parent.
  * "session" is an entry of "sessions" in the answer of /desktops. "onStartNew" opens the form for a new session that
  * gets a summary of the task, and receives the text that the user typed here. Without it the chat does not offer that.
+ * "promptContext" is optional, for the Sessions page: { strip, text, onSent }. "strip" stands above the prompt box,
+ * "text" goes in front of the next prompt once and then "onSent" is called. While "text" is null it is still being
+ * prepared, and nothing can be sent.
  */
-const SessionChat = ({ workspace, session, onClose, onStartNew }) => (
+const SessionChat = ({ workspace, session, onClose, onStartNew, promptContext }) => (
   <OpenedSession
     key={`${workspace} ${session.id} ${session.cwd}`}
     session={session}
     onClose={onClose}
     onStartNew={onStartNew}
+    promptContext={promptContext}
   />
 );
 
