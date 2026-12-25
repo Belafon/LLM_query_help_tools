@@ -207,6 +207,11 @@ export async function startTaskCheck(workspace, start) {
   return answer;
 }
 
+/** Saves the user's label for a change of colleagues. "change" is { note, noteColor }, an empty note removes the label. */
+export const changeReviewNote = (workspace, pullRequestIds, change) => (
+  sendChange('PATCH', addressOf(workspace, 'reviews', 'note'), { pullRequestIds, ...change })
+);
+
 /** Lets Claude write the missing texts of the Reviews page, in the background. Returns { isRunning, problem }. */
 export const startExplaining = workspace => sendChange('POST', addressOf(workspace, 'reviews', 'explain'), {}, 'reload the page');
 

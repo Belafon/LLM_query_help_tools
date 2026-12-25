@@ -7,7 +7,7 @@ const { setPriorityByHand } = require('./rankingModel');
 const { WAITING, setState } = require('./devopsWriter');
 const { listTargetStates } = require('./loadWorkOverview');
 const {
-  InputError, changeTaskSettings, changeDesktop, changeSplit, changeNotSplitReason, changeLinkedSession, changeUnlinkedSession
+  InputError, changeTaskSettings, changeDesktop, changeSplit, changeNotSplitReason, changeNote, changeLinkedSession, changeUnlinkedSession
 } = require('./taskSettings');
 const { toOneLine, toStatusTexts, findTextProblems, appendStatus, listReportedSubtasks } = require('../taskStatus/statusHistory');
 
@@ -19,6 +19,7 @@ const SETTING_CHANGES = {
   desktop: ({ desktop }, { workspace }) => changeDesktop(desktop, workspace.config.desktops),
   split: ({ split, basedOn }, { workspace, task }) => changeSplit(split, listReportedSubtasks(workspace, task.key), basedOn),
   notSplitReason: ({ notSplitReason }) => changeNotSplitReason(notSplitReason),
+  note: ({ note, noteColor }) => changeNote(note, noteColor),
   linkSession: ({ linkSession, subtask }) => changeLinkedSession(linkSession, subtask),
   unlinkSession: ({ unlinkSession }) => changeUnlinkedSession(unlinkSession)
 };

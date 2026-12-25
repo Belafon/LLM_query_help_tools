@@ -4,6 +4,7 @@ import MoveTaskDialog from './MoveTaskDialog';
 import PriorityDialog from './PriorityDialog';
 import SmallMenu from './SmallMenu';
 import SplitDialog from './SplitDialog';
+import { canChangeNote, NoteDialog } from './TaskNote';
 import { canChangeTask, useWork } from './WorkActions';
 
 const STATE_LABELS = {
@@ -32,6 +33,10 @@ const TaskMenu = ({ task }) => {
     actions.push({ label: 'Split into subtasks', run: () => openDialog(SplitDialog, { task }) });
   }
   actions.push({ label: 'Change the priority', run: () => openDialog(PriorityDialog, { task }) });
+
+  if (canChangeNote(task)) {
+    actions.push({ label: task.note ? 'Change your label' : 'Add your own label', run: () => openDialog(NoteDialog, { item: task }) });
+  }
 
   return <SmallMenu label="Change this task" actions={actions} />;
 };

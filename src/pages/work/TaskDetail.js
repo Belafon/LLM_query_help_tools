@@ -6,6 +6,7 @@ import { SessionList } from './SessionRow';
 import SplitDialog from './SplitDialog';
 import StatusBox from './StatusBox';
 import TaskMenu from './TaskMenu';
+import { ItemNote } from './TaskNote';
 import {
   ExternalLink, FinishButton, NamedTitle, ParentFact, PriorityFact, StatusLabel, TaskBrief, TaskLink, TurnLabel, describePullRequestState, isDoneByStatus,
 } from './TaskRow';
@@ -260,6 +261,7 @@ const TaskDetail = ({ task, now, chat, onStarted }) => {
           <FinishButton task={task} isStrong={isDoneByStatus(task)} />
         </div>
         <h1 id={titleId}><NamedTitle repo={task.onlyRepo} title={task.title} /></h1>
+        <ItemNote item={task} />
         <TaskBrief task={task} />
         <dl className="work-facts">
           <PriorityFact task={task} />

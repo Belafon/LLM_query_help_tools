@@ -20,6 +20,7 @@ const { findReviewTarget } = require('./reviewTarget');
 const { loadReviewSources, createReviewSource } = require('./reviewSource');
 const { readReviewResults, resultFileOf } = require('./reviewResults');
 const { readReportParts } = require('./reviewReports');
+const { readReviewNotes, saveReviewNote } = require('./reviewNotes');
 const { buildReviewPage, buildReviewPrompt, buildAnswerCheckPrompt, isReviewedBefore } = require('./reviewModel');
 const { createReviewExplainer } = require('./reviewExplainer');
 const { readJson } = require('./jsonFiles');
@@ -155,7 +156,8 @@ function createWorkRouter({
     const { parts: reportParts, problems: reportProblems } = readReportParts(reviewsDir);
     let { sources, problem } = await reviewSource.get(workspaceId, req.query.refresh === '1');
     if (isNewerThan(reviewResults, sources)) ({ sources, problem } = await reviewSource.get(workspaceId, true));
-    const problems = [problem, ...resultProblems, ...reportProblems];
+    const { notes, problem: notesProblem } = readReviewNotes(path.join(cockpitDir, workspaceId));
+    const problems = [problem, notesProblem, ...resultProblems, ...reportProblems];
     const page = buildReviewPage({
       sources,
       sessions: await findSessions(sources.config),
@@ -164,10 +166,16 @@ function createWorkRouter({
       sentDecisions: (readReviewFile('decisions.json', problems) || {}).decisions,
       reviewResults,
       reportParts,
+      notes,
       now: Date.now()
     });
     return { ...page, explaining: explainer.stateOf(workspaceId), problem: problems.filter(Boolean).join(' ') || null };
   }, 502));
+
+  router.patch('/:workspace/reviews/note', answer(async req => {
+    saveReviewNote({ folder: path.join(cockpitDir, await findWorkspace(req)) }, req.body || {});
+    return { ok: true };
+  }));
 
   router.post('/:workspace/reviews/explain', answer(async req => {
     const workspaceId = await findWorkspace(req);

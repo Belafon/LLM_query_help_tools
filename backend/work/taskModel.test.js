@@ -193,6 +193,47 @@ test('a PR belongs to the linked task, else to the task in its branch name', () 
   }]);
 });
 
+test('an active task says how far its PRs are, also with linked PRs that are not open any more', () => {
+  const linked = (id, status, more = {}) => pr(id, { repo: WEB, status, ...more });
+  const stageOf = ({ open = [], links = [], loaded = [], state = 'Active' }) => {
+    const { groups } = build({
+      openItems: [item(1001, { state, prs: [...open.map(({ pullRequestId }) => [API, pullRequestId]), ...links.map(id => [WEB, id])] })],
+      pullRequests: open, linkedPullRequestsOfActive: loaded
+    });
+    const [task] = [...groups.active, ...groups.notStarted];
+    return [task.pullRequestStage, task.otherPullRequests.map(({ id }) => id)];
+  };
+  const draft = pr(1, { isDraft: true });
+  const published = pr(2);
+  const merged = linked(10, 'completed');
+
+  assert.deepEqual(stageOf({}), ['none', []]);
+  assert.deepEqual(stageOf({ open: [draft] }), ['draft', []]);
+  assert.deepEqual(stageOf({ open: [draft, published] }), ['mixed', []]);
+  assert.deepEqual(stageOf({ open: [published] }), ['published', []]);
+  assert.deepEqual(stageOf({ links: [10], loaded: [merged] }), ['merged', [10]]);
+  // A merged PR was published once
+  assert.deepEqual(stageOf({ open: [draft], links: [10], loaded: [merged] }), ['mixed', [10]]);
+  assert.deepEqual(stageOf({ open: [published], links: [10], loaded: [merged] }), ['published', [10]]);
+  assert.deepEqual(stageOf({ links: [11], loaded: [linked(11, 'abandoned')] }), ['none', []]);
+  // Opened by somebody else
+  assert.deepEqual(stageOf({ links: [12], loaded: [linked(12, 'active', { isDraft: true })] }), ['draft', [12]]);
+  // DevOps did not answer for the linked PR, so "none" could be wrong
+  assert.deepEqual(stageOf({ links: [13] }), [null, []]);
+  assert.deepEqual(stageOf({ open: [published], links: [13] }), ['published', []]);
+  assert.deepEqual(stageOf({ state: 'New' }), [null, []]);
+});
+
+test('a merged PR of an active task is listed with its link', () => {
+  const { groups } = build({
+    openItems: [item(1001, { state: 'Active', prs: [[WEB, 10]] })],
+    linkedPullRequestsOfActive: [pr(10, { repo: WEB, status: 'completed' })]
+  });
+  assert.deepEqual(groups.active[0].otherPullRequests, [{
+    id: 10, url: 'https://devops.example/Org/My%20Project/_git/web-repo/pullrequest/10', repo: 'Web', title: 'PR 10', isDraft: false, isMerged: true
+  }]);
+});
+
 test('my PR lists the threads that people wrote, open first, and which of them wait for my answer', () => {
   const ann = { id: 'ann', displayName: 'Ann Lee' };
   const me = { id: ME, displayName: 'Ondra Me' };
@@ -289,6 +330,16 @@ test('a broken priorities file does not break the answer', () => {
   }
 });
 
+test('every task shows the own label of the user, also a finished one with files', () => {
+  const { groups } = build({
+    openItems: [item(1001, { state: 'Active' }), item(1002), item(1003, { state: 'Waiting' }), item(1004, { state: 'Postponed' })],
+    otherItems: [item(3001, { state: 'Done' })], diskEntries: [{ name: '3001.log', isRepoCopy: false, branch: null, remoteUrl: null }],
+    taskSettings: { 1001: { note: 'a', noteColor: 'green' }, 1002: { note: ' b ', noteColor: 'unknown' }, 1003: { note: 5 }, '1004+1009': { note: 'd' }, 3001: { note: 'keep', noteColor: 'red' } }
+  });
+  const notes = ['active', 'notStarted', 'waiting', 'parked', 'finishedWithFiles'].map(name => [groups[name][0].note, groups[name][0].noteColor]);
+  assert.deepEqual(notes, [['a', 'green'], ['b', 'purple'], ['', 'purple'], ['d', 'purple'], ['keep', 'red']]);
+});
+
 test('files of finished tasks are counted, and the branch of a copy wins over its folder name', () => {
   const copy = (name, branch = null, repo = API) => ({ name, isRepoCopy: true, branch, remoteUrl: `https://devops.example/Org/P/_git/${repo.repository}` });
   const file = name => ({ name, isRepoCopy: false, branch: null, remoteUrl: null });
@@ -300,8 +351,8 @@ test('files of finished tasks are counted, and the branch of a copy wins over it
       file('3002.txt'), copy('3002-main'), copy('streams-web', 'feature/#3002-x', WEB), copy('no-number', 'fix/other'), file('notes.txt'), file('3003.log'), file('3004.log'), file('1001-plus-3001.log'), file('9999.log')]
   });
   assert.deepEqual(groups.finishedWithFiles, [
-    { id: 3002, url: 'https://devops.example/Org/My%20Project/_workitems/edit/3002', title: 'Older', onlyRepo: 'Web', repoCopies: 2, otherFiles: 1 },
-    { id: 3001, url: 'https://devops.example/Org/My%20Project/_workitems/edit/3001', title: 'Old', onlyRepo: null, repoCopies: 2, otherFiles: 1 }
+    { id: 3002, url: 'https://devops.example/Org/My%20Project/_workitems/edit/3002', title: 'Older', onlyRepo: 'Web', note: '', noteColor: 'purple', repoCopies: 2, otherFiles: 1 },
+    { id: 3001, url: 'https://devops.example/Org/My%20Project/_workitems/edit/3001', title: 'Old', onlyRepo: null, note: '', noteColor: 'purple', repoCopies: 2, otherFiles: 1 }
   ]);
 });
 

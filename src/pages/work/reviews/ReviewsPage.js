@@ -4,6 +4,7 @@ import SessionChat from '../chat/SessionChat';
 import { ProblemNote, RefreshButton } from '../LoadStatus';
 import { NewMark, NewsContext, useMarkSeen, useSeenNews } from '../news';
 import { ChatMarks, findMarkedSession, SessionNewsProvider, useSessionNews } from '../sessionNews';
+import { FixedNote, NoteButton } from '../TaskNote';
 import { TurnLabel } from '../TaskRow';
 import { addSessions, sessionIdsOf } from '../taskSessions';
 import useCurrentTime from '../useCurrentTime';
@@ -41,17 +42,19 @@ const ChangeList = ({ changes, selected, chat }) => {
               <h2>{heading} <span className="review-count">{part.length}</span></h2>
               <ul className="desk-list">
                 {part.map(change => (
-                  <li key={change.key}>
+                  <li key={change.key} className="desk-pick-row" data-item={change.key}>
                     <Link
                       className="desk-pick"
-                      data-item={change.key}
+                      data-item-main=""
                       to={addressOf(change.key, findMarkedSession(sessionIdsOf(change), markOf) || chat.sessionFor(change))}
                       aria-current={change === selected ? 'true' : undefined}
                     >
                       <span className="desk-pick-title">{change.title} <NewMark item={change} /> <ChatMarks sessionIds={sessionIdsOf(change)} /></span>
+                      <FixedNote item={change} />
                       <span className="review-pick-meta">{change.author} · {change.repos.join(', ')}</span>
                       {who !== 'done' && <TurnLabel turn={change.turn} />}
                     </Link>
+                    <NoteButton item={change} />
                   </li>
                 ))}
               </ul>

@@ -5,6 +5,7 @@ import './WorkDialog.css';
 /**
  * A question with one main button. The browser keeps the keyboard inside the dialog, closes it with Escape and
  * moves the focus back afterwards. Without "confirmLabel" the dialog can only be closed.
+ * The focus starts at the field with "data-first-focus", else at the selected choice.
  * "progress" and "failure" come from useSave. "isConfirmDisabled" is for a dialog where nothing is chosen yet.
  */
 const WorkDialog = ({ title, confirmLabel, isConfirmDisabled, onConfirm, progress, failure, secondAction, onClose, children }) => {
@@ -16,7 +17,7 @@ const WorkDialog = ({ title, confirmLabel, isConfirmDisabled, onConfirm, progres
     const dialog = dialogRef.current;
     dialog.showModal();
     // The browser would start at the first choice, also when another one is selected.
-    dialog.querySelector('input:checked')?.focus();
+    (dialog.querySelector('[data-first-focus]') || dialog.querySelector('input:checked'))?.focus();
     return () => dialog.close();
   }, []);
 

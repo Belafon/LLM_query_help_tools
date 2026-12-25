@@ -2,6 +2,7 @@
 // One business change is often several PRs, for example in WebDesk, RestApi, Domain and Database.
 const { isInside } = require('./folderPaths');
 const { repoNameById, findPullRequestNumbers } = require('./taskModel');
+const { findReviewNote } = require('./reviewNotes');
 const {
   firstName, textComments, humanThreads, isResolved, resolutionOf, fileOf, firstLineOf, threadUrl, toCommentViews, byOpenThenNewest
 } = require('./prThreads');
@@ -291,11 +292,11 @@ function toSessionView(session, desktops, now) {
 /**
  * `sources` come from loadReviewSources, `explanations` from review-explanations.json, `reviewState` from the
  * review reports (user_data/reviews/review_state.json), `sentDecisions` from decisions.json, `reviewResults` from
- * readReviewResults, `reportParts` from readReportParts, `sessions` are all Claude sessions of the desktops. `now` is
+ * readReviewResults, `reportParts` from readReportParts, `notes` from readReviewNotes, `sessions` are all Claude sessions of the desktops. `now` is
  * a time in milliseconds.
  */
 function buildReviewPage({
-  sources, explanations = {}, reviewState = {}, sentDecisions = [], reviewResults = {}, reportParts = {}, sessions = [], now
+  sources, explanations = {}, reviewState = {}, sentDecisions = [], reviewResults = {}, reportParts = {}, notes = {}, sessions = [], now
 }) {
   const { config, userId, pullRequests, workItemTitles = {} } = sources;
   const known = { changes: list(explanations.changes), pullRequests: explanations.pullRequests || {}, threads: explanations.threads || {} };
@@ -320,6 +321,8 @@ function buildReviewPage({
       key: `pr-${Math.min(...ids)}`,
       title: (explained && explained.title) || (workItemId && workItemTitles[workItemId]) || views[0].title,
       summary: (explained && explained.summary) || null,
+      // The user's own label
+      ...findReviewNote(notes, ids),
       author: joinNames(views.map(({ author }) => author)),
       repos: [...new Set(views.map(({ repo }) => repo))],
       turn,

@@ -2,6 +2,7 @@ import React, { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import ReviewReportPart, { ReviewLine } from '../ReviewReportPart';
 import { SessionList } from '../SessionRow';
+import { ItemNote } from '../TaskNote';
 import { ExternalLink, StatusLabel, TurnLabel } from '../TaskRow';
 import ThreadList from '../ThreadList';
 import { useWork } from '../WorkActions';
@@ -194,6 +195,7 @@ const ChangeDetail = ({ change, now, chat, onStarted }) => {
           <TurnLabel turn={change.turn} />
         </div>
         <h1 id={titleId}>{change.title}</h1>
+        <ItemNote item={change} />
         {change.summary && <p>{change.summary}</p>}
       </header>
       <div className="review-columns">

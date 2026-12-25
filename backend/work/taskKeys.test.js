@@ -25,3 +25,9 @@ test('settings of an older key count until the current key has its own', () => {
   assert.deepEqual(settingsOf({ ...settings, 1: { desktop: 2 } }, '1'), { desktop: 2 });
   assert.deepEqual(settingsOf(settings, '9'), {});
 });
+
+test('tasks that are done together keep the labels of all of them', () => {
+  assert.equal(settingsOf({ 1: { note: 'Ask Eva' }, 2: { note: 'Before Friday' } }, '1+2').note, 'Ask Eva\nBefore Friday');
+  assert.equal(settingsOf({ 1: { note: 'Ask Eva' }, 2: { note: 'Ask Eva' } }, '1+2').note, 'Ask Eva');
+  assert.equal(settingsOf({ 1: { note: 'Ask Eva' }, 2: { desktop: 2 } }, '1+2').note, 'Ask Eva');
+});

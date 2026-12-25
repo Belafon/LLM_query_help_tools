@@ -127,6 +127,31 @@ test('a task can be moved, split and linked, one change per request', async t =>
   assert.deepEqual(saved(), { notSessions: [SESSION], sessions: [] });
 });
 
+test('a task can have a label of the user, and an empty text removes it', async t => {
+  const { send, get, read, firstTask } = await setUp(t);
+  await get('/project/tasks');
+  const patch = body => send('PATCH', '/project/tasks/1001', body);
+  const onMyWork = async () => (await get('/project/tasks')).groups.active[0].note;
+
+  assert.equal(await onMyWork(), '');
+  assert.deepEqual(await patch({ note: '  Ask Eva first\nthen test ' }), OK);
+  assert.equal(await onMyWork(), 'Ask Eva first\nthen test');
+  assert.equal((await firstTask()).note, 'Ask Eva first\nthen test');
+  assert.deepEqual(await patch({ note: 'x'.repeat(301) }), [400, { error: '"note" has 301 characters, at most 300 are allowed.' }]);
+  assert.equal((await patch({ note: 5 }))[0], 400);
+  assert.deepEqual(await patch({ desktop: 2 }), OK);
+  assert.equal(await onMyWork(), 'Ask Eva first\nthen test', 'another change keeps it');
+
+  assert.deepEqual(await patch({ note: 'Later', noteColor: 'gray' }), OK);
+  assert.deepEqual(await patch({ note: 'Much later' }), OK);
+  assert.deepEqual([(await firstTask()).note, (await firstTask()).noteColor], ['Much later', 'gray']);
+  assert.equal((await patch({ note: 'x', noteColor: 'url(x)' }))[0], 400);
+  assert.equal((await patch({ noteColor: 'red' }))[0], 400);
+  assert.deepEqual(await patch({ note: '' }), OK);
+  assert.equal(await onMyWork(), '');
+  assert.deepEqual(read('tasks.json').tasks[1001], { desktop: 2 });
+});
+
 test('links of a subtask that the page cannot show are sent to it, and stay when they are not sent back', async t => {
   const { send, get, read, firstTask } = await setUp(t);
   await get('/project/tasks');

@@ -1,10 +1,11 @@
-// What the user or Claude decides about a task: its desktop, subtasks and sessions. Saved in tasks.json.
+// What the user or Claude decides about a task: its desktop, subtasks and sessions, and the user's own label. Saved in tasks.json.
 const { createHash } = require('crypto');
 const path = require('path');
 const { changeJson } = require('./jsonFiles');
-const { settingsOf, subtasksOf, subtaskId, findSubtask } = require('./taskKeys');
+const { NOTE_COLORS, settingsOf, subtasksOf, subtaskId, findSubtask } = require('./taskKeys');
 
 const MAX_LENGTH = 1000;
+const MAX_NOTE_LENGTH = 300;
 const SESSION_ID = /^[\w-]{1,100}$/;
 const SUBTASK_ID = /^[\w-]{1,40}$/;
 
@@ -17,11 +18,11 @@ class ConflictError extends InputError {}
 const list = value => (Array.isArray(value) ? value : []);
 const unique = values => [...new Set(values)];
 
-function readText(value, name, { isRequired = false } = {}) {
+function readText(value, name, { isRequired = false, maxLength = MAX_LENGTH } = {}) {
   const text = typeof value === 'string' ? value.trim() : '';
   if (value !== undefined && value !== null && typeof value !== 'string') throw new InputError(`"${name}" must be a text.`);
   if (isRequired && !text) throw new InputError(`"${name}" is missing.`);
-  if (text.length > MAX_LENGTH) throw new InputError(`"${name}" has ${text.length} characters, at most ${MAX_LENGTH} are allowed.`);
+  if (text.length > maxLength) throw new InputError(`"${name}" has ${text.length} characters, at most ${maxLength} are allowed.`);
   return text;
 }
 
@@ -112,6 +113,19 @@ const changeNotSplitReason = reason => settings => {
   settings.notSplitReason = readText(reason, 'notSplitReason');
 };
 
+// The user's own label. An empty one removes it, and without a colour it keeps the one it has.
+const changeNote = (note, color) => settings => {
+  const text = readText(note, 'note', { maxLength: MAX_NOTE_LENGTH });
+  if (color !== undefined && !NOTE_COLORS.includes(color)) throw new InputError(`The colour of a label can be ${NOTE_COLORS.join(', ')}.`);
+  if (text) {
+    settings.note = text;
+    if (color) settings.noteColor = color;
+  } else {
+    delete settings.note;
+    delete settings.noteColor;
+  }
+};
+
 function removeSession(settings, sessionId) {
   for (const place of [settings, ...subtasksOf(settings)]) if (place.sessions) place.sessions = without(place.sessions, sessionId);
 }
@@ -144,5 +158,5 @@ function changeTaskSettings(workspace, taskKey, change) {
 }
 
 module.exports = {
-  InputError, ConflictError, splitVersionOf, changeTaskSettings, changeDesktop, changeSplit, changeNotSplitReason, changeLinkedSession, changeUnlinkedSession
+  InputError, ConflictError, splitVersionOf, changeTaskSettings, changeDesktop, changeSplit, changeNotSplitReason, changeNote, changeLinkedSession, changeUnlinkedSession
 };

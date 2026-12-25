@@ -12,6 +12,8 @@
   --work-go: #3fb950;
   --work-cold: #8fb8de;
   --work-bad: #f85149;
+  /* What the user wrote on a task, when no other colour was chosen */
+  --work-own: #9b3fc4;
   --work-spine: 54px;
   --work-ids: 62px;
 
@@ -439,7 +441,7 @@
 
 .work-row {
   display: grid;
-  grid-template-columns: var(--work-ids) minmax(0, 1fr) 84px 220px 112px;
+  grid-template-columns: var(--work-ids) minmax(0, 1fr) 96px 220px 112px;
   gap: 4px 12px;
   align-items: baseline;
   padding: 8px 0;
@@ -451,6 +453,7 @@
 }
 
 .work-ids {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -483,6 +486,120 @@
 .work-effort,
 .work-files {
   color: var(--work-muted);
+}
+
+/* The user's own label on a task (TaskNote.js). A filled box, larger than the marks of the chats, so it stands out in every colour. */
+.work-page .work-note {
+  display: inline-block;
+  max-width: 100%;
+  margin: 3px 0;
+  padding: 1px 9px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--work-own);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 19px;
+  text-align: left;
+  white-space: pre-line;
+}
+
+/* White text has a contrast of at least 4.5 on all of them */
+.work-page .work-note-pink {
+  background: #c2357f;
+}
+
+.work-page .work-note-red {
+  background: #c93c37;
+}
+
+.work-page .work-note-orange {
+  background: #b35900;
+}
+
+.work-page .work-note-green {
+  background: #2a7d3c;
+}
+
+.work-page .work-note-blue {
+  background: #1f6feb;
+}
+
+.work-page .work-note-gray {
+  background: #5b6673;
+}
+
+.work-choice-colors {
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+}
+
+.work-choice-colors > legend {
+  grid-column: 1 / -1;
+}
+
+.work-choice-colors > label {
+  cursor: pointer;
+}
+
+.work-page button.work-note:hover {
+  filter: brightness(1.12);
+}
+
+.work-page .work-note-add {
+  position: absolute;
+  top: 0;
+  right: -6px;
+  display: flex;
+  padding: 3px;
+  border: 0;
+  background: none;
+  color: var(--work-muted);
+  opacity: 0;
+}
+
+.work-page [data-item]:hover > .work-note-add,
+.work-page [data-item]:focus-within > .work-note-add,
+.work-page .work-task:hover .work-note-add,
+.work-page .work-task:focus-within .work-note-add {
+  opacity: 1;
+}
+
+.work-page .work-note-add:hover {
+  color: var(--work-own);
+}
+
+/* How far the pull requests of an active task are (TaskRow.js). A dashed border says that something is still missing. */
+.work-pr-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 5px;
+  padding: 0 8px 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  color: var(--work-muted);
+}
+
+.work-pr-tag-none,
+.work-pr-tag-mixed {
+  border-style: dashed;
+}
+
+.work-pr-tag-draft {
+  color: var(--work-text);
+}
+
+.work-pr-tag-mixed,
+.work-pr-tag-published {
+  color: var(--work-accent);
+}
+
+.work-pr-tag-merged {
+  color: var(--work-go);
 }
 
 .work-turn {
@@ -666,6 +783,17 @@
 
   .work-row > .work-desktop {
     grid-row: 1;
+    grid-column: 3;
+    justify-self: end;
+  }
+
+  /* The tag stands under the desktop, next to the title and its "Now" line */
+  .work-row-tagged > :nth-child(-n + 2) {
+    grid-row: 1 / span 2;
+  }
+
+  .work-row > .work-pr-tag {
+    grid-row: 2;
     grid-column: 3;
     justify-self: end;
   }

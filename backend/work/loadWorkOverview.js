@@ -7,6 +7,7 @@ const { readWorkspaceConfig, readPriorities, readTaskSettings, readReportedLinks
 const { buildTaskOverview, idsToLookUp, linkedPullRequests, repoNameById } = require('./taskModel');
 const { buildDesktopOverview, findCopiesOfActiveItems } = require('./desktopModel');
 const { readLastSeen } = require('./afterLoad');
+const { groupOfState } = require('./taskKeys');
 const { findItemsToRank } = require('./rankingModel');
 const { readHistory, readLastReports } = require('../taskStatus/statusHistory');
 const { readReportParts } = require('./reviewReports');
@@ -81,6 +82,18 @@ async function loadGonePullRequests(devops, pullRequests, lastSeen) {
   return (await Promise.all(goneIds.map(id => devops.getPullRequest(id).catch(() => null)))).filter(Boolean);
 }
 
+// The PRs that active tasks link to, except the user's open ones, which are loaded already. They tell a task whose PRs are
+// merged from a task without any PR. One that cannot be read is left out, and the page then does not say how far the task is.
+async function loadLinkedPullRequests(devops, openItems, pullRequests, stateGroups) {
+  const openIds = pullRequests.map(pullRequest => pullRequest.pullRequestId);
+  const linkedIds = openItems
+    .filter(item => groupOfState(item.fields['System.State'], stateGroups) === 'active')
+    .flatMap(linkedPullRequests)
+    .map(link => link.id);
+  const missingIds = [...new Set(linkedIds)].filter(id => !openIds.includes(id));
+  return (await Promise.all(missingIds.map(id => devops.getPullRequest(id).catch(() => null)))).filter(Boolean);
+}
+
 // The slow part. It is kept between requests, and the local files are put on top of it for every request.
 async function loadSources(cockpitDir, workspaceId) {
   const config = await readWorkspaceConfig(cockpitDir, workspaceId);
@@ -95,7 +108,7 @@ async function loadSources(cockpitDir, workspaceId) {
     readTaskSettings(cockpitDir, workspaceId)
   ]);
 
-  const [userId, [openItems, disk], otherItems, copyStates, pullRequests, builds, gonePullRequests, branches, sessionAnswer] = await Promise.all([
+  const [userId, [openItems, disk], otherItems, copyStates, pullRequests, linkedPullRequestsOfActive, builds, gonePullRequests, branches, sessionAnswer] = await Promise.all([
     userIdPromise,
     itemsAndCopiesPromise,
     // One call for parents, children and the tasks whose numbers are in folder names
@@ -103,6 +116,7 @@ async function loadSources(cockpitDir, workspaceId) {
     itemsAndCopiesPromise.then(([items, { copies }, { taskSettings }]) =>
       readCopyStates(findCopiesOfActiveItems(items, copies, { stateGroups: config.stateGroups, taskSettings }))),
     pullRequestsPromise,
+    Promise.all([itemsAndCopiesPromise, pullRequestsPromise]).then(([[items], open]) => loadLinkedPullRequests(devops, items, open, config.stateGroups)),
     pullRequestsPromise.then(open => loadBuilds(devops, open)),
     pullRequestsPromise.then(open => loadGonePullRequests(devops, open, lastSeen)),
     userIdPromise.then(id => loadOwnBranches(devops, config.repos, id)),
@@ -110,7 +124,7 @@ async function loadSources(cockpitDir, workspaceId) {
   ]);
 
   return {
-    config, userId, openItems, otherItems, disk, copyStates, pullRequests, builds, gonePullRequests, branches, sessionAnswer,
+    config, userId, openItems, otherItems, disk, copyStates, pullRequests, linkedPullRequestsOfActive, builds, gonePullRequests, branches, sessionAnswer,
     fetchedAt: new Date().toISOString()
   };
 }
@@ -129,7 +143,7 @@ function listTargetStates({ stateGroups }) {
 }
 
 async function buildWorkOverview(cockpitDir, workspaceId, sources) {
-  const { config, userId, openItems, otherItems, disk, copyStates, pullRequests, branches, sessionAnswer, fetchedAt } = sources;
+  const { config, userId, openItems, otherItems, disk, copyStates, pullRequests, linkedPullRequestsOfActive, branches, sessionAnswer, fetchedAt } = sources;
   const workspace = { folder: path.join(cockpitDir, workspaceId), config };
   const [ranking, settings, links] = await Promise.all([readPriorities, readTaskSettings, readReportedLinks].map(read => read(cockpitDir, workspaceId)));
   const { priorities } = ranking;
@@ -139,7 +153,8 @@ async function buildWorkOverview(cockpitDir, workspaceId, sources) {
   const reports = readReportParts(path.join(cockpitDir, '..', 'reviews'));
 
   const { groups, ...counts } = buildTaskOverview({
-    config, userId, priorities, pullRequests, branches, openItems, otherItems, diskEntries: disk.entries, reportParts: reports.parts
+    config, userId, priorities, taskSettings, pullRequests, linkedPullRequestsOfActive, branches, openItems, otherItems, diskEntries: disk.entries,
+    reportParts: reports.parts
   });
   const { desktops, assigned, statuses } = buildDesktopOverview({
     config, groups, priorities, taskSettings, branches, copyStates,

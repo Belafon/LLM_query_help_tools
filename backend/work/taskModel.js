@@ -1,5 +1,5 @@
 // Pure functions: they turn raw DevOps answers, priorities and folder names into the page's answer.
-const { GROUP_NAMES, groupOfState, joinItems, keyOf } = require('./taskKeys');
+const { GROUP_NAMES, groupOfState, joinItems, keyOf, noteOf, noteColorOf, settingsOf } = require('./taskKeys');
 const {
   firstName, textComments, humanThreads, isResolved, resolutionOf, fileOf, firstLineOf, threadUrl, toCommentViews, byOpenThenNewest
 } = require('./prThreads');
@@ -182,9 +182,13 @@ function toThreadView(thread, pullRequestUrl, userId) {
   };
 }
 
+function pullRequestUrl({ repository, pullRequestId }, devopsUrl) {
+  return `${devopsUrl}/${encodeURIComponent(repository.project.name)}/_git/${encodeURIComponent(repository.name)}/pullrequest/${pullRequestId}`;
+}
+
 function toPullRequestView(pullRequest, { devopsUrl, repos, userId, reportParts = {} }) {
   const { repository } = pullRequest;
-  const url = `${devopsUrl}/${encodeURIComponent(repository.project.name)}/_git/${encodeURIComponent(repository.name)}/pullrequest/${pullRequest.pullRequestId}`;
+  const url = pullRequestUrl(pullRequest, devopsUrl);
   return {
     id: pullRequest.pullRequestId,
     url,
@@ -198,6 +202,36 @@ function toPullRequestView(pullRequest, { devopsUrl, repos, userId, reportParts 
     threads: humanThreads(pullRequest).map(thread => toThreadView(thread, url, userId)).sort(byOpenThenNewest),
     // Its part of the newest review report
     report: reportParts[pullRequest.pullRequestId] || null
+  };
+}
+
+// The PRs that the task links to and that are not among the user's open ones: merged, abandoned, or opened by somebody else.
+// One that could not be read is undefined.
+function findOtherPullRequests(items, pullRequests, linkedPullRequestById) {
+  const ownIds = pullRequests.map(pullRequest => pullRequest.pullRequestId);
+  const linkedIds = new Set(items.flatMap(linkedPullRequests).map(link => link.id));
+  return [...linkedIds].filter(id => !ownIds.includes(id)).map(id => linkedPullRequestById.get(id));
+}
+
+// How far the PRs of a task are, all together, for its tag on the page. Null when it is not known.
+function pullRequestStage(pullRequests, otherPullRequests) {
+  const open = [...pullRequests, ...otherPullRequests.filter(other => other?.status === 'active')];
+  const isAnyMerged = otherPullRequests.some(other => other?.status === 'completed');
+  const drafts = open.filter(pullRequest => pullRequest.isDraft).length;
+  if (drafts) return drafts < open.length || isAnyMerged ? 'mixed' : 'draft';
+  if (open.length) return 'published';
+  if (isAnyMerged) return 'merged';
+  return otherPullRequests.includes(undefined) ? null : 'none';
+}
+
+function toOtherPullRequestView(pullRequest, { devopsUrl, repos }) {
+  return {
+    id: pullRequest.pullRequestId,
+    url: pullRequestUrl(pullRequest, devopsUrl),
+    repo: repoNameById(pullRequest.repository.id, repos) || pullRequest.repository.name,
+    title: pullRequest.title,
+    isDraft: Boolean(pullRequest.isDraft),
+    isMerged: pullRequest.status === 'completed'
   };
 }
 
@@ -273,8 +307,14 @@ function hasBranchesButNoPullRequest(items, pullRequests, { branches, repos, sta
     && items.some(item => reposOfBranches(item.id, branches, repos).length);
 }
 
+// The user's own label
+function toNoteView(taskSettings, key) {
+  const settings = settingsOf(taskSettings, key);
+  return { note: noteOf(settings), noteColor: noteColorOf(settings) };
+}
+
 function toTask(items, pullRequests, context) {
-  const { priorities, parentById, devopsUrl, userId } = context;
+  const { priorities, parentById, devopsUrl, userId, stateGroups, linkedPullRequestById, taskSettings } = context;
   const rankings = items.map(item => readRanking(priorities, item.id));
   // A priority set by hand wins over a higher ranked one. The reason explains the score, so both come from the same item.
   const byHand = rankings.filter(ranking => ranking.isSetByHand);
@@ -293,6 +333,9 @@ function toTask(items, pullRequests, context) {
   const parent = items.map(item => parentById.get(parentId(item))).find(Boolean);
   const taskRepos = reposOfTask(items, rankings, pullRequests, context);
   const news = findNews(pullRequests, userId);
+  // The linked PRs are read only for active tasks
+  const isActive = groupOfState(itemViews[0].state, stateGroups) === 'active';
+  const otherPullRequests = isActive ? findOtherPullRequests(items, pullRequests, linkedPullRequestById) : [];
 
   return {
     key,
@@ -300,6 +343,7 @@ function toTask(items, pullRequests, context) {
     items: itemViews,
     title: (isJoined && readTogetherTitle(priorities, key)) || itemViews[0].title,
     brief: isJoined ? '' : itemViews[0].brief,
+    ...toNoteView(taskSettings, key),
     reason: leading.reason,
     priority: leading.priority,
     effort: largestEffort(rankings.map(ranking => ranking.effort)),
@@ -310,6 +354,10 @@ function toTask(items, pullRequests, context) {
     parent: parent ? { id: parent.id, title: parent.fields['System.Title'], url: workItemUrl(devopsUrl, parent) } : null,
     turn: hasBranchesButNoPullRequest(items, pullRequests, context) ? NO_PULL_REQUEST_YET : taskTurn(pullRequests, userId),
     pullRequests: pullRequests.map(pullRequest => toPullRequestView(pullRequest, context)),
+    pullRequestStage: isActive ? pullRequestStage(pullRequests, otherPullRequests) : null,
+    otherPullRequests: otherPullRequests
+      .filter(other => ['active', 'completed'].includes(other?.status))
+      .map(other => toOtherPullRequestView(other, context)),
     newsAt: news ? news.at : null,
     newsBy: news ? news.by : null
   };
@@ -323,7 +371,7 @@ function taskNumbersOfEntry(entry) {
   return fromBranch.length ? fromBranch : findTaskNumbers(entry.name);
 }
 
-function findLeftovers({ diskEntries, openIds, otherItems, userId, finishedStates, devopsUrl, repos, branches, priorities }) {
+function findLeftovers({ diskEntries, openIds, otherItems, userId, finishedStates, devopsUrl, repos, branches, priorities, taskSettings }) {
   const finishedById = new Map(otherItems
     .filter(item => finishedStates.includes(item.fields['System.State'])
       && (item.fields['System.AssignedTo'] || {}).id === userId)
@@ -350,6 +398,7 @@ function findLeftovers({ diskEntries, openIds, otherItems, userId, finishedState
       url: workItemUrl(devopsUrl, item),
       title: readRanking(priorities, id).title || titleWithoutMarks(title),
       onlyRepo: onlyOne(worked.length ? worked : reposFromTitle(title, repos)),
+      ...toNoteView(taskSettings, String(id)),
       repoCopies: copies.length,
       otherFiles: entries.length - copies.length
     };
@@ -369,8 +418,11 @@ function idsToLookUp(openItems, diskEntries) {
 
 // ---------- the whole answer ----------
 
-// `reportParts` are the parts of the review reports by PR id, see readReportParts
-function buildTaskOverview({ config, userId, openItems, otherItems, pullRequests, branches, priorities, diskEntries, reportParts = {} }) {
+// `reportParts` are the parts of the review reports by PR id, see readReportParts.
+// `linkedPullRequestsOfActive` are the PRs of active tasks that are not in `pullRequests`, see loadLinkedPullRequests.
+function buildTaskOverview({
+  config, userId, openItems, otherItems, pullRequests, linkedPullRequestsOfActive = [], branches, priorities, taskSettings = {}, diskEntries, reportParts = {}
+}) {
   const { finishedStates } = config.devops;
   const { repos, stateGroups } = config;
   const devopsUrl = config.devops.url;
@@ -382,7 +434,8 @@ function buildTaskOverview({ config, userId, openItems, otherItems, pullRequests
   const taskItems = openItems.filter(item => !hasOpenChild(item));
   const parentById = new Map([...openItems, ...otherItems].map(item => [item.id, item]));
   const taskIdsByPullRequest = new Map(pullRequests.map(pullRequest => [pullRequest, taskIdsOfPullRequest(pullRequest, taskItems)]));
-  const context = { devopsUrl, userId, repos, stateGroups, branches, priorities, parentById, reportParts };
+  const linkedPullRequestById = new Map(linkedPullRequestsOfActive.map(pullRequest => [pullRequest.pullRequestId, pullRequest]));
+  const context = { devopsUrl, userId, repos, stateGroups, branches, priorities, taskSettings, parentById, reportParts, linkedPullRequestById };
 
   const groups = Object.fromEntries(GROUP_NAMES.map(name => [name, []]));
   for (const items of joinItems(taskItems, priorities && priorities.doneTogether, item => groupOfState(item.fields['System.State'], stateGroups))) {
@@ -398,7 +451,7 @@ function buildTaskOverview({ config, userId, openItems, otherItems, pullRequests
     withoutPriorityCount: [...groups.active, ...groups.notStarted, ...groups.waiting].filter(task => task.priority === null).length,
     groups: {
       ...groups,
-      finishedWithFiles: findLeftovers({ diskEntries, openIds, otherItems, userId, finishedStates, devopsUrl, repos, branches, priorities }),
+      finishedWithFiles: findLeftovers({ diskEntries, openIds, otherItems, userId, finishedStates, devopsUrl, repos, branches, priorities, taskSettings }),
       prsWithoutTask: pullRequests
         .filter(pullRequest => taskIdsByPullRequest.get(pullRequest).length === 0)
         .map(pullRequest => toPullRequestView(pullRequest, context))

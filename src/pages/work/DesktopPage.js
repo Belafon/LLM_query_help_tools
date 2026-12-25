@@ -7,7 +7,8 @@ import { ProblemNote, RefreshButton } from './LoadStatus';
 import { NewMark, NewsContext, useMarkSeen, useSeenNews } from './news';
 import { ChatMarks, findMarkedSession, SessionNewsProvider, useSessionNews } from './sessionNews';
 import TaskDetail from './TaskDetail';
-import { NamedTitle, NowLine, TurnLabel } from './TaskRow';
+import { FixedNote, NoteButton } from './TaskNote';
+import { NamedTitle, NowLine, PullRequestTag, TurnLabel } from './TaskRow';
 import { sessionIdsOf } from './taskSessions';
 import useCurrentTime from './useCurrentTime';
 import useOpenChat from './useOpenChat';
@@ -85,19 +86,24 @@ const TaskPicker = ({ desktop, selectedTask, canSetActive, chat }) => {
         <h2 id="desk-active-heading">Active on desktop {desktop.number}</h2>
         <ul className="desk-list">
           {desktop.tasks.map(task => (
-            <li key={task.key}>
+            <li key={task.key} className="desk-pick-row" data-item={task.key}>
               <Link
                 className="desk-pick"
-                data-item={task.key}
+                data-item-main=""
                 // A marked chat opens with its task, so one click shows what is new
                 to={addressWithin(task.key, findMarkedSession(sessionIdsOf(task), markOf) || chat.sessionFor(task))}
                 aria-current={task === selectedTask ? 'true' : undefined}
               >
-                <span className="work-muted">{describeKey(task.key)}</span>
+                <span className="desk-pick-head">
+                  <span className="work-muted">{describeKey(task.key)}</span>
+                  <PullRequestTag task={task} />
+                </span>
                 <span className="desk-pick-title"><NamedTitle repo={task.onlyRepo} title={task.title} /> <NewMark item={task} /> <ChatMarks sessionIds={sessionIdsOf(task)} /></span>
+                <FixedNote item={task} />
                 <NowLine task={task} />
                 <TurnLabel turn={findTurn(task)} />
               </Link>
+              <NoteButton item={task} />
             </li>
           ))}
         </ul>

@@ -6,6 +6,7 @@ import { ProblemNote, RefreshButton } from './LoadStatus';
 import RankTasks from './RankTasks';
 import { SessionNewsProvider } from './sessionNews';
 import { TaskCheckButton, TaskCheckChat, useCheckChat } from './TaskCheck';
+import { FixedNote } from './TaskNote';
 import { canChangePriority, NamedTitle, PullRequestRow, TaskLink, TaskRow } from './TaskRow';
 import useCurrentTime from './useCurrentTime';
 import useStoredFlags from './useStoredFlags';
@@ -124,7 +125,10 @@ const FinishedGroup = ({ tasks }) => (
     {tasks.map(task => (
       <div key={task.id} className="work-row work-row-flat">
         <span className="work-ids"><TaskLink id={task.id} url={task.url} /></span>
-        <span className="work-finished-title"><NamedTitle repo={task.onlyRepo} title={task.title} /></span>
+        <div>
+          <span className="work-finished-title"><NamedTitle repo={task.onlyRepo} title={task.title} /></span>
+          {task.note && <div><FixedNote item={task} /></div>}
+        </div>
         <span className="work-effort" />
         <span className="work-files">{describeFilesOnDisk(task)}</span>
         <CleanUpButton task={task} />

@@ -6,10 +6,11 @@ import { NewMark, useNews } from './news';
 import PriorityDialog from './PriorityDialog';
 import { ChatMarks } from './sessionNews';
 import TaskMenu from './TaskMenu';
+import { ItemNote, NoteButton } from './TaskNote';
 import { sessionIdsOf } from './taskSessions';
 import { canChangeTask, useWork } from './WorkActions';
 import { desktopPath } from './workPaths';
-import { describeEffort, describeKey, describeStateBehind, describeSubtask, findTurn } from './workTexts';
+import { describeEffort, describeKey, describePullRequestStage, describeStateBehind, describeSubtask, findTurn } from './workTexts';
 
 export const ExternalLink = ({ href, title, children }) => (
   href
@@ -46,7 +47,8 @@ export const TurnLabel = ({ turn, to }) => {
   );
 };
 
-export function describePullRequestState({ isDraft, autoComplete }) {
+export function describePullRequestState({ isDraft, isMerged, autoComplete }) {
+  if (isMerged) return 'Merged';
   if (isDraft) return 'Draft, not published yet';
   return autoComplete ? 'Merges by itself when everything is approved' : '';
 }
@@ -65,6 +67,23 @@ export const PullRequestRow = ({ pullRequest }) => {
       </div>
       <TurnLabel turn={pullRequest.turn} />
     </div>
+  );
+};
+
+/** One word for how far the pull requests of an active task are. The icon says that the word is about pull requests. */
+export const PullRequestTag = ({ task }) => {
+  const stage = describePullRequestStage(task);
+  if (!stage) return null;
+  return (
+    <span className={`work-pr-tag work-pr-tag-${task.pullRequestStage}`} title={stage.detail}>
+      <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
+        <circle cx="4" cy="3.5" r="1.8" />
+        <circle cx="4" cy="12.5" r="1.8" />
+        <circle cx="12" cy="12.5" r="1.8" />
+        <path d="M4 5.3v5.4M12 10.7V6a2 2 0 0 0-2-2H7.5M9.3 2 7.3 4l2 2" />
+      </svg>
+      <span className="work-sr-only">Pull requests: </span>{stage.word}
+    </span>
   );
 };
 
@@ -125,7 +144,8 @@ export const ParentFact = ({ parent }) => (
 );
 
 const Explanation = ({ task, id }) => {
-  const { effort, repos = [], parent, items, pullRequests = [] } = task;
+  const { effort, repos = [], parent, items } = task;
+  const pullRequests = [...(task.pullRequests || []), ...(task.otherPullRequests || [])];
   return (
     <div className="work-explanation" id={id}>
       <TaskBrief task={task} />
@@ -250,6 +270,7 @@ export const TaskRow = ({ task, showEffort, isNotStarted, isFirstInGroup }) => {
   const { workspace } = useWork();
   const turn = findTurn(task);
   const askingSessionPath = turn?.askedIn && task.desktop && desktopPath(workspace, task.desktop.number, task.key, turn.askedIn.id);
+  const isTagged = Boolean(describePullRequestStage(task));
   const explanationId = useId();
   const canStart = isNotStarted && canChangeTask(task);
   const priorityByHand = describePriorityByHand(task);
@@ -258,9 +279,10 @@ export const TaskRow = ({ task, showEffort, isNotStarted, isFirstInGroup }) => {
   return (
     <div className="work-task" data-item={task.key}>
       {canChangePriority(task) && <PriorityButton task={task} isFirstInGroup={isFirstInGroup} />}
-      <div className={`work-row ${canStart ? 'work-row-start' : ''}`}>
+      <div className={`work-row ${canStart ? 'work-row-start' : ''} ${isTagged ? 'work-row-tagged' : ''}`}>
         <span className="work-ids">
           {task.items.map(item => <TaskLink key={item.id} id={item.id} url={item.url} />)}
+          <NoteButton item={task} />
         </span>
         <div>
           <button
@@ -280,12 +302,15 @@ export const TaskRow = ({ task, showEffort, isNotStarted, isFirstInGroup }) => {
           {task.desktop && (
             <ChatMarks sessionIds={sessionIdsOf(task)} pathTo={id => desktopPath(workspace, task.desktop.number, task.key, id)} />
           )}
+          <ItemNote item={task} />
           <NowLine task={task} />
           {!isNotStarted && isDoneByStatus(task) && <FinishButton task={task} isStrong />}
           {stateBehind && <div className="work-small">{stateBehind}</div>}
           {priorityByHand && <div className="work-small">{priorityByHand}</div>}
         </div>
-        <span className="work-effort">{showEffort && task.effort && `Effort ${task.effort}`}</span>
+        {isTagged
+          ? <PullRequestTag task={task} />
+          : <span className="work-effort">{showEffort && task.effort && `Effort ${task.effort}`}</span>}
         <TurnLabel turn={turn} to={askingSessionPath} />
         <TaskDesktop task={task} />
         {canStart && <SetActiveButton task={task} />}

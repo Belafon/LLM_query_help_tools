@@ -5,7 +5,7 @@ const { COCKPIT_DIR } = require('./workspaceFiles');
 const AT_MOST_EVERY_MS = 1000;
 // One change often touches several files
 const COLLECT_MS = 100;
-const SHOWN_ON_PAGES = /^([^\\/]+)[\\/](?:status[\\/][^\\/]+\.jsonl|(?:tasks|priorities|session-links)\.json)$/;
+const SHOWN_ON_PAGES = /^([^\\/]+)[\\/](?:status[\\/][^\\/]+\.jsonl|(?:tasks|priorities|session-links|review-notes)\.json)$/;
 
 function watchWorkFiles({ cockpitDir = COCKPIT_DIR, broadcast }) {
   // Somebody who does not use the work pages has no such folder

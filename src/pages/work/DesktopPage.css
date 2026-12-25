@@ -70,6 +70,28 @@
   outline-offset: -2px;
 }
 
+.desk-pick-row {
+  position: relative;
+}
+
+/* The button for a label in the corner of an entry. Its background covers the end of a long line. */
+.work-page .desk-pick-row > .work-note-add {
+  top: auto;
+  right: 6px;
+  bottom: 6px;
+  border-radius: 4px;
+  background: var(--work-raise);
+}
+
+/* The number, and how far the pull requests are */
+.desk-pick-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+
 .desk-pick-title {
   display: block;
   margin: 1px 0 3px;

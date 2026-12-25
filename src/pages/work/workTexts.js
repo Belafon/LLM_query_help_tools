@@ -70,6 +70,25 @@ export function describeStateBehind({ pullRequests = [], items }) {
   return `Has ${names}, but DevOps still says ${describeStates(items)}`;
 }
 
+const STAGE_WORDS = { none: 'None', draft: 'Draft', mixed: 'Mixed', published: 'Published', merged: 'Merged' };
+
+/**
+ * How far the pull requests of an active task are: one word for its tag, and for the tooltip which ones they are, like
+ * "Pull requests: 1 draft (Api 12), 2 merged (Web 10, Lib 11)". Null when the backend does not say it.
+ */
+export function describePullRequestStage({ pullRequestStage, pullRequests = [], otherPullRequests = [] }) {
+  const word = STAGE_WORDS[pullRequestStage];
+  if (!word) return null;
+  const all = [...pullRequests, ...otherPullRequests];
+  const parts = [
+    ['draft', all.filter(({ isDraft, isMerged }) => isDraft && !isMerged)],
+    ['published', all.filter(({ isDraft, isMerged }) => !isDraft && !isMerged)],
+    ['merged', all.filter(({ isMerged }) => isMerged)],
+  ].filter(([, list]) => list.length > 0)
+    .map(([name, list]) => `${list.length} ${name} (${list.map(({ repo, id }) => `${repo} ${id}`).join(', ')})`);
+  return { word, detail: parts.length ? `Pull requests: ${parts.join(', ')}` : 'No pull request yet' };
+}
+
 const MAX_TURN_LENGTH = 120;
 const MAX_SUBTASK_LENGTH = 60;
 

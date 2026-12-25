@@ -35,13 +35,23 @@ function joinItems(items, doneTogether, groupOf) {
   return [...joined, ...items.filter(item => !joinedIds.has(item.id)).map(item => [item])];
 }
 
+// The user's own label of a task. tasks.json can be written by hand, so it can be anything.
+const noteOf = settings => (typeof settings.note === 'string' ? settings.note.trim() : '');
+
+// The page has a look for each of them (WorkPage.css). The first one is for a label without a colour.
+const NOTE_COLORS = ['purple', 'pink', 'red', 'orange', 'green', 'blue', 'gray'];
+const noteColorOf = settings => (NOTE_COLORS.includes(settings.noteColor) ? settings.noteColor : NOTE_COLORS[0]);
+
 // What the user set for a task in tasks.json. Settings of an older key count until the current key has its own.
 function settingsOf(taskSettings, key) {
   if (taskSettings[key]) return taskSettings[key];
   const older = Object.keys(taskSettings).filter(other => isTaskKey(other) && sharesNumber(other, key)).map(other => taskSettings[other] || {});
   if (older.length < 2) return older[0] || {};
   const all = name => [...new Set(older.flatMap(settings => list(settings[name])))];
-  return { ...Object.assign({}, ...older), sessions: all('sessions'), notSessions: all('notSessions') };
+  const notes = [...new Set(older.map(noteOf).filter(Boolean))];
+  return {
+    ...Object.assign({}, ...older), sessions: all('sessions'), notSessions: all('notSessions'), ...(notes.length ? { note: notes.join('\n') } : {})
+  };
 }
 
 const subtasksOf = settings => list(settings.split && settings.split.subtasks).filter(subtask => subtask && typeof subtask === 'object');
@@ -51,4 +61,4 @@ const subtaskId = (subtask, index) => String(subtask.id || index + 1);
 
 const findSubtask = (settings, id) => subtasksOf(settings).find((subtask, index) => subtaskId(subtask, index) === String(id));
 
-module.exports = { GROUP_NAMES, isTaskKey, keyOf, idsOf, sharesNumber, groupOfState, joinItems, settingsOf, subtasksOf, subtaskId, findSubtask };
+module.exports = { GROUP_NAMES, isTaskKey, keyOf, idsOf, sharesNumber, groupOfState, joinItems, noteOf, NOTE_COLORS, noteColorOf, settingsOf, subtasksOf, subtaskId, findSubtask };
